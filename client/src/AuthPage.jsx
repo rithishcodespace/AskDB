@@ -108,69 +108,10 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
     return () => window.removeEventListener('message', handleAuthMessage);
   }, [onAuthSuccess]);
 
-  // Verify token directly with the Express backend
-  const verifyTokenWithBackend = async (payload) => {
-    try {
-      setLoadingGoogle(true);
-      setAuthError(null);
-
-      const response = await fetch(`${API_URL}/api/auth/google`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        throw new Error(data.message || 'Google authentication failed');
-      }
-
-      if (onAuthSuccess) {
-        localStorage.setItem('askdb_user', JSON.stringify(data.user));
-        onAuthSuccess(data.user);
-      }
-    } catch (err) {
-      console.error('Backend Google Auth Error:', err);
-      setAuthError(err.message || 'Failed to authenticate with Google. Please try again.');
-    } finally {
-      setLoadingGoogle(false);
-    }
-  };
-
-  // Primary Google Login Handler: Opens OAuth popup or uses GIS
+  // Primary Google Login Handler: Launches standard OAuth 2.0 Authorization Code Flow
   const handleGoogleSignIn = () => {
     setAuthError(null);
     setLoadingGoogle(true);
-
-    // 1. Try Google Identity Services Token Client if available in window
-    if (window.google?.accounts?.oauth2) {
-      try {
-        const tokenClient = window.google.accounts.oauth2.initTokenClient({
-          client_id: GOOGLE_CLIENT_ID,
-          scope: 'email profile openid',
-          callback: async (tokenResponse) => {
-            if (tokenResponse?.access_token) {
-              await verifyTokenWithBackend({ accessToken: tokenResponse.access_token });
-            } else {
-              setLoadingGoogle(false);
-            }
-          },
-          error_callback: (err) => {
-            console.warn('GIS TokenClient returned error, launching standard OAuth popup:', err);
-            launchOAuthPopup();
-          }
-        });
-        tokenClient.requestAccessToken({ prompt: 'select_account' });
-        return;
-      } catch (err) {
-        console.warn('GIS init failed, launching standard OAuth popup:', err);
-      }
-    }
-
-    // 2. Launch standard OAuth Popup via backend
     launchOAuthPopup();
   };
 

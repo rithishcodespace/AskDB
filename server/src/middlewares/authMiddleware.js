@@ -1,0 +1,53 @@
+const jwt = require("jsonwebtoken");
+const { pool } = require("../configs/database");
+
+const JWT_SECRET =
+  process.env.JWT_SECRET ||
+  process.env.GOOGLE_CLIENT_SECRET;
+
+/**
+ * Middleware that authenticates requests using the application's JWT stored in cookie
+ */
+const requireAuth = async (req, res, next) => {
+  try {
+    // Read JWT from HTTP-only cookie (or Bearer header fallback)
+    const token =
+      req.cookies?.accessToken ||
+      req.cookies?.token ||
+      (req.headers.authorization?.startsWith("Bearer ")
+        ? req.headers.authorization.split(" ")[1]
+        : null);
+
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: "Not authenticated. No session token found."
+      });
+    }
+
+    const decoded = jwt.verify(token, JWT_SECRET);
+
+    const result = await pool.query(
+      "SELECT id, google_id, email, name, picture FROM public.users WHERE id = $1",
+      [decoded.id || decoded.userId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(401).json({
+        success: false,
+        message: "User no longer exists."
+      });
+    }
+
+    req.user = result.rows[0];
+    next();
+  } catch (err) {
+    return res.status(401).json({ // 401 redirects to login page
+      success: false,
+      message: "Invalid or expired session token."
+    });
+  }
+};
+
+module.exports = { requireAuth };
+

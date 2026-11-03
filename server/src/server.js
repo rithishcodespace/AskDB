@@ -36,6 +36,17 @@ app.get("/health", (req,res, next) => {
 // Auth Routes (Google Login)
 app.use("/api/auth", authRoutes);
 
+// 404 handler for unmatched API routes
+app.use((req, res, next) => {
+    if (req.path.startsWith("/api/")) {
+        return res.status(404).json({
+            success: false,
+            message: `Route ${req.method} ${req.originalUrl} not found`
+        });
+    }
+    next();
+});
+
 // error handler
 app.use((error, req, res, next) => {
     console.error('Error:', error);

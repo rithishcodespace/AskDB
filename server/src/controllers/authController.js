@@ -1,157 +1,148 @@
+const crypto = require("crypto");
 const { OAuth2Client } = require("google-auth-library");
+const jwt = require("jsonwebtoken");
 const { pool } = require("../configs/database");
 
 const googleClientId = process.env.GOOGLE_CLIENT_ID;
 const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
-const defaultRedirectUri = "http://localhost:3000/api/auth/google/callback";
+const JWT_SECRET =
+  process.env.JWT_SECRET ||
+  process.env.GOOGLE_CLIENT_SECRET;
 
-const createGoogleClient = (redirectUri = defaultRedirectUri) => {
+const getRedirectUri = (req) => {
+  if (process.env.GOOGLE_REDIRECT_URI) {
+    return process.env.GOOGLE_REDIRECT_URI;
+  }
+  const protocol = req.headers["x-forwarded-proto"] || req.protocol;
+  const host = req.get("host");
+  return `${protocol}://${host}/api/auth/google/callback`;
+};
+
+const createGoogleClient = (redirectUri) => {
   return new OAuth2Client(googleClientId, googleClientSecret, redirectUri);
 };
 
 /**
- * Handle direct token verification from frontend (credential ID token or accessToken)
+ * Initiates Google OAuth 2.0 Authorization Code redirect
  */
-const googleLogin = async (req, res, next) => {
+const initiateGoogleRedirect = (req, res) => {
   try {
-    const { credential, accessToken } = req.body;
+    const rawOrigin =
+      req.query.origin ||
+      (req.headers.referer ? new URL(req.headers.referer).origin : "http://localhost:5173");
+    const clientOrigin =
+      rawOrigin.startsWith("http://") || rawOrigin.startsWith("https://")
+        ? rawOrigin
+        : "http://localhost:5173";
 
-    if (!credential && !accessToken) {
-      return res.status(400).json({
-        success: false,
-        message: "Google credential or access token is required."
-      });
-    }
+    const redirectUri = getRedirectUri(req);
+    const client = createGoogleClient(redirectUri);
 
-    let googleId = null;
-    let email = null;
-    let name = null;
-    let picture = null;
+    // Generate random CSRF token for state validation
+    const stateToken = crypto.randomBytes(24).toString("hex");
+    const statePayload = Buffer.from(
+      JSON.stringify({ csrf: stateToken, origin: clientOrigin })
+    ).toString("base64url");
 
-    // 1. Verify Google ID token
-    if (credential) {
-      try {
-        const client = createGoogleClient();
-        const ticket = await client.verifyIdToken({
-          idToken: credential,
-          audience: googleClientId
-        });
-        const payload = ticket.getPayload();
-        if (payload && payload.email) {
-          googleId = payload.sub;
-          email = payload.email;
-          name = payload.name || payload.email.split("@")[0];
-          picture = payload.picture || null;
-        }
-      } catch (verifyErr) {
-        console.warn("verifyIdToken failed:", verifyErr.message);
-      }
-    }
-
-    // 2. Fallback: Fetch user info via accessToken if provided or if idToken verification needed fallback
-    if (!email && accessToken) {
-      const response = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-        headers: { Authorization: `Bearer ${accessToken}` }
-      });
-      if (response.ok) {
-        const data = await response.json();
-        googleId = data.sub;
-        email = data.email;
-        name = data.name || data.email.split("@")[0];
-        picture = data.picture || null;
-      }
-    }
-
-    if (!email) {
-      return res.status(401).json({
-        success: false,
-        message: "Failed to authenticate Google user. Token is invalid or expired."
-      });
-    }
-
-    // Save/update user in PostgreSQL
-    const upsertQuery = `
-      INSERT INTO public.users (google_id, email, name, picture, updated_at)
-      VALUES ($1, $2, $3, $4, NOW())
-      ON CONFLICT (email)
-      DO UPDATE SET
-        google_id = COALESCE(EXCLUDED.google_id, public.users.google_id),
-        name = COALESCE(EXCLUDED.name, public.users.name),
-        picture = COALESCE(EXCLUDED.picture, public.users.picture),
-        updated_at = NOW()
-      RETURNING id, google_id, email, name, picture;
-    `;
-
-    const result = await pool.query(upsertQuery, [googleId, email, name, picture]);
-    const user = result.rows[0];
-
-    return res.status(200).json({
-      success: true,
-      message: "Google login successful",
-      user: {
-        id: user.id,
-        googleId: user.google_id,
-        email: user.email,
-        name: user.name,
-        picture: user.picture
-      }
+    // Store CSRF state token in HTTP-only cookie
+    res.cookie("oauth_state", stateToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 10 * 60 * 1000 // 10 minutes
     });
+
+    const url = client.generateAuthUrl({
+      access_type: "online",
+      scope: ["openid", "email", "profile"],
+      prompt: "select_account",
+      state: statePayload
+    });
+
+    res.redirect(url);
   } catch (error) {
-    console.error("Google auth error:", error);
-    return res.status(500).json({
+    console.error("Error initiating Google redirect:", error);
+    res.status(500).json({
       success: false,
-      message: "Authentication error: " + (error.message || "Unknown error")
+      message: "Failed to initiate Google authentication"
     });
   }
 };
 
 /**
- * Initiates Google OAuth redirect
- */
-const initiateGoogleRedirect = (req, res) => {
-  const clientOrigin = req.headers.referer ? new URL(req.headers.referer).origin : "http://localhost:5173";
-  const redirectUri = `${req.protocol}://${req.get("host")}/api/auth/google/callback`;
-  const client = createGoogleClient(redirectUri);
-
-  const url = client.generateAuthUrl({
-    access_type: "online",
-    scope: ["openid", "email", "profile"],
-    prompt: "select_account",
-    state: clientOrigin
-  });
-
-  res.redirect(url);
-};
-
-/**
- * Handles OAuth callback from Google
+ * Handles Google OAuth 2.0 callback:
+ * - Validates OAuth state
+ * - Exchanges authorization code for Google tokens
+ * - Verifies Google ID token
+ * - Finds or creates user in PostgreSQL
+ * - Signs application JWT and stores it in an HTTP-only cookie
+ * - Redirects / posts message back to the frontend
  */
 const handleGoogleCallback = async (req, res) => {
   const { code, state, error } = req.query;
-  const clientOrigin = state || "http://localhost:5173";
-  const redirectUri = `${req.protocol}://${req.get("host")}/api/auth/google/callback`;
+  const cookieState = req.cookies?.oauth_state;
+  res.clearCookie("oauth_state");
+
+  let clientOrigin = process.env.CLIENT_URL || "http://localhost:5173";
+
+  // Validate state
+  let parsedState = null;
+  if (state) {
+    try {
+      parsedState = JSON.parse(Buffer.from(state, "base64url").toString("utf8"));
+      if (parsedState.origin) {
+        clientOrigin = parsedState.origin;
+      }
+    } catch (e) {
+      console.warn("Failed to parse state payload:", e.message);
+    }
+  }
+
+  // Reject if state is missing, unparseable, or if CSRF cookie mismatch occurs
+  if (!parsedState || (cookieState && parsedState.csrf !== cookieState)) {
+    console.error("OAuth state CSRF validation failed");
+    return res.redirect(
+      `${clientOrigin}/#login?error=${encodeURIComponent("OAuth state validation failed.")}`
+    );
+  }
 
   if (error || !code) {
     console.error("Google OAuth callback error:", error);
-    return res.redirect(`${clientOrigin}/#login?error=${encodeURIComponent(error || "Google authentication was cancelled")}`);
+    return res.redirect(
+      `${clientOrigin}/#login?error=${encodeURIComponent(
+        error || "Google authentication was cancelled."
+      )}`
+    );
   }
 
   try {
+    const redirectUri = getRedirectUri(req);
     const client = createGoogleClient(redirectUri);
+
+    // 1. Exchange authorization code for tokens
     const { tokens } = await client.getToken(code);
 
+    if (!tokens.id_token) {
+      throw new Error("No ID token returned by Google.");
+    }
+
+    // 2. Verify Google ID token
     const ticket = await client.verifyIdToken({
       idToken: tokens.id_token,
       audience: googleClientId
     });
 
     const payload = ticket.getPayload();
+    if (!payload || !payload.email) {
+      throw new Error("Failed to verify user from Google ID token.");
+    }
+
     const googleId = payload.sub;
     const email = payload.email;
     const name = payload.name || payload.email.split("@")[0];
     const picture = payload.picture || null;
 
-    // Save/update in PostgreSQL
+    // 3. Upsert user in PostgreSQL
     const upsertQuery = `
       INSERT INTO public.users (google_id, email, name, picture, updated_at)
       VALUES ($1, $2, $3, $4, NOW())
@@ -167,7 +158,35 @@ const handleGoogleCallback = async (req, res) => {
     const result = await pool.query(upsertQuery, [googleId, email, name, picture]);
     const user = result.rows[0];
 
-    // Return HTML that communicates with popup parent or redirects
+    // 4. Generate application JWT access token (prevents user from having to log in again and again)
+    const accessToken = jwt.sign(
+      {
+        id: user.id,
+        email: user.email,
+        googleId: user.google_id
+      },
+      JWT_SECRET,
+      { expiresIn: "7d" }
+    );
+
+    // 5. Store JWT access token in HTTP-only cookie
+    res.cookie("accessToken", accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+    });
+
+    // Sanitized user profile for client
+    const safeUser = {
+      id: user.id,
+      googleId: user.google_id,
+      email: user.email,
+      name: user.name,
+      picture: user.picture
+    };
+
+    // Return HTML communicating with popup opener or redirecting
     res.send(`
       <!DOCTYPE html>
       <html>
@@ -175,7 +194,7 @@ const handleGoogleCallback = async (req, res) => {
         <body style="font-family:sans-serif;text-align:center;padding:40px;">
           <p>Authenticating with AskDB...</p>
           <script>
-            const user = ${JSON.stringify(user)};
+            const user = ${JSON.stringify(safeUser)};
             try {
               if (window.opener) {
                 window.opener.postMessage({ type: 'GOOGLE_AUTH_SUCCESS', user }, '*');
@@ -192,12 +211,39 @@ const handleGoogleCallback = async (req, res) => {
     `);
   } catch (err) {
     console.error("Failed to complete Google OAuth exchange:", err);
-    res.redirect(`${clientOrigin}/#login?error=${encodeURIComponent(err.message || "Google authentication failed")}`);
+    res.redirect(
+      `${clientOrigin}/#login?error=${encodeURIComponent(
+        err.message || "Google authentication failed"
+      )}`
+    );
   }
 };
 
+/**
+ * Controller to fetch currently authenticated user profile from JWT cookie
+ */
+const getCurrentUser = async (req, res) => {
+  return res.status(200).json({
+    success: true,
+    user: req.user
+  });
+};
+
+/**
+ * Controller to log out by clearing the access token cookie
+ */
+const logout = (req, res) => {
+  res.clearCookie("accessToken");
+  res.clearCookie("token");
+  return res.status(200).json({
+    success: true,
+    message: "Logged out successfully"
+  });
+};
+
 module.exports = {
-  googleLogin,
   initiateGoogleRedirect,
-  handleGoogleCallback
+  handleGoogleCallback,
+  getCurrentUser,
+  logout
 };

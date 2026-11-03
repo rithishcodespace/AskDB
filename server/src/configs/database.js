@@ -13,7 +13,7 @@ const pool = new Pool({
 
 const initDb = async () => {
   const createUsersTable = `
-    CREATE TABLE IF NOT EXISTS users (
+    CREATE TABLE IF NOT EXISTS public.users (
       id SERIAL PRIMARY KEY,
       google_id VARCHAR(255) UNIQUE,
       email VARCHAR(255) UNIQUE NOT NULL,

@@ -1,16 +1,19 @@
 const express = require("express");
 const router = express.Router();
-const { 
-  googleLogin, 
-  initiateGoogleRedirect, 
-  handleGoogleCallback 
+const {
+  initiateGoogleRedirect,
+  handleGoogleCallback,
+  getCurrentUser,
+  logout
 } = require("../controllers/authController");
+const { requireAuth } = require("../middlewares/authMiddleware");
 
-// Direct token verification route (for frontend GIS / access token)
-router.post("/google", googleLogin);
-
-// Standard Google OAuth 2.0 redirect flow
+// Standard Google OAuth 2.0 Authorization Code flow
 router.get("/google", initiateGoogleRedirect);
 router.get("/google/callback", handleGoogleCallback);
+
+// Subsequent backend requests using JWT cookie session
+router.get("/me", requireAuth, getCurrentUser);
+router.post("/logout", logout);
 
 module.exports = router;
