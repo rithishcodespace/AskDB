@@ -1,4 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import AuthPage from './AuthPage';
+import postgresLogo from './assets/postgres-exact-tight.png';
+import mysqlLogo from './assets/mysql-exact-tight.png';
 import { 
   ChevronDown, 
   ChevronRight, 
@@ -77,52 +80,24 @@ const DatabaseCylinderIcon = () => (
   </svg>
 );
 
-// PostgreSQL Line Art Elephant Icon (exact Slonik matching reference image)
-const PostgresIcon = ({ size = 20 }) => (
-  <svg 
-    width={size} 
-    height={size} 
-    viewBox="0 0 29 29" 
-    fill="none" 
-    stroke="#0284c7" 
-    strokeWidth="1.8" 
-    strokeLinecap="round" 
-    strokeLinejoin="round"
-  >
-    {/* Left Ear */}
-    <path d="M7 2C4 3 1 6 1 11c0 5 2 9 6 10" />
-    {/* Right Ear */}
-    <path d="M22 2c3 1 6 4 6 9 0 5-2 9-6 10" />
-    {/* Head Top */}
-    <path d="M7 2c4-1 11-1 15 0" />
-    {/* Forehead to Left Cheek */}
-    <path d="M10 2c0 4-1 9-1 13 0 2 1 4 3 5" />
-    {/* Forehead to Right Cheek */}
-    <path d="M19 2c0 4 1 9 1 13 0 2-1 4-3 5" />
-    {/* Trunk down and curl */}
-    <path d="M14 20v5.5c0 1.2 1 2 2 2s2-.8 2-2V20" />
-    {/* Tusk / detail */}
-    <path d="M20 8c2 0 4 2 4 4s-2 3-4 3" />
-  </svg>
+// PostgreSQL Line Art Elephant Icon (matching exact reference)
+const PostgresIcon = ({ size = 19 }) => (
+  <img 
+    src={postgresLogo} 
+    alt="PostgreSQL" 
+    style={{ width: size, height: size }} 
+    className="object-contain select-none pointer-events-none shrink-0" 
+  />
 );
 
-// MySQL Leaping Dolphin Outline Icon (exact Sakila silhouette matching reference image)
-const MySQLIcon = ({ size = 20 }) => (
-  <svg 
-    width={size} 
-    height={size} 
-    viewBox="0 0 28 28" 
-    fill="none" 
-    stroke="#0284c7" 
-    strokeWidth="1.8" 
-    strokeLinecap="round" 
-    strokeLinejoin="round"
-  >
-    {/* Dolphin body silhouette leaping from top-left to bottom-right */}
-    <path d="M 2 8 C 2 7, 5 6.5, 9 8 C 13.5 9.5, 17 12, 19 16 C 21 19, 21.5 21, 22.5 23 C 24 25, 27 26, 26 29 C 25 31, 27 32, 26 32 C 24 31, 23 29, 22 27 C 20 24, 18 21, 16 19 C 14 18, 12 21, 9 23 C 7 24, 6 22, 6 20 C 6 17, 5 14, 4 11 C 3 9, 2 8.5, 2 8 Z" />
-    {/* Pectoral flipper fin */}
-    <path d="M 7 21 C 9.5 22.5, 11.5 23.5, 12.5 25" />
-  </svg>
+// MySQL Leaping Dolphin Outline Icon (matching exact reference)
+const MySQLIcon = ({ size = 19 }) => (
+  <img 
+    src={mysqlLogo} 
+    alt="MySQL" 
+    style={{ width: size, height: size }} 
+    className="object-contain select-none pointer-events-none shrink-0" 
+  />
 );
 
 // SQLite Purple Database Cylinder Icon (matching reference image)
@@ -144,8 +119,43 @@ const SQLiteIcon = ({ size = 20 }) => (
 );
 
 export default function App() {
+  const [currentPage, setCurrentPage] = useState(() => {
+    const hash = window.location.hash;
+    if (hash === '#login' || hash === '#signup') return 'auth';
+    return 'landing';
+  });
+  const [authMode, setAuthMode] = useState(() => {
+    return window.location.hash === '#login' ? 'login' : 'signup';
+  });
+
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState('Chat');
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const hash = window.location.hash;
+      if (hash === '#login') {
+        setAuthMode('login');
+        setCurrentPage('auth');
+      } else if (hash === '#signup') {
+        setAuthMode('signup');
+        setCurrentPage('auth');
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  const navigateToAuth = (mode) => {
+    setAuthMode(mode);
+    setCurrentPage('auth');
+    window.location.hash = `#${mode}`;
+  };
+
+  const navigateToHome = () => {
+    setCurrentPage('landing');
+    window.history.pushState(null, '', window.location.pathname);
+  };
 
   const sqlCode = `SELECT department, AVG(salary) AS average_salary
 FROM employees
@@ -159,6 +169,10 @@ LIMIT 1;`;
     setTimeout(() => setCopied(false), 2000);
   };
 
+  if (currentPage === 'auth') {
+    return <AuthPage initialMode={authMode} onBackToHome={navigateToHome} />;
+  }
+
   return (
     <div className="relative min-h-screen min-h-[100dvh] w-full bg-white overflow-x-hidden flex flex-col justify-between font-sans">
       {/* Background ambient lighting glow */}
@@ -170,7 +184,7 @@ LIMIT 1;`;
       {/* Navigation Bar */}
       <header className="relative z-20 w-full px-8 py-6 shrink-0">
         <div className="mx-auto flex max-w-[1240px] items-center justify-between">
-          <div className="flex items-center gap-2.5 cursor-pointer select-none no-underline">
+          <div className="flex items-center gap-2.5 cursor-pointer select-none no-underline" onClick={navigateToHome}>
             <AskDBIcon size={30} />
             <span className="text-[21px] font-extrabold tracking-[-0.03em] text-slate-900">AskDB</span>
           </div>
@@ -190,10 +204,16 @@ LIMIT 1;`;
           </nav>
 
           <div className="flex items-center gap-6">
-            <a href="#login" className="text-[14.5px] font-medium text-slate-900 transition-colors hover:text-indigo-600">
+            <button 
+              onClick={() => navigateToAuth('login')} 
+              className="text-[14.5px] font-medium text-slate-900 transition-colors hover:text-indigo-600 cursor-pointer bg-transparent border-none p-0"
+            >
               Login
-            </a>
-            <button className="rounded-[10px] bg-indigo-600 px-[22px] py-[9px] text-[14px] font-semibold text-white shadow-[0_4px_12px_rgba(79,70,229,0.25)] transition-all hover:bg-indigo-700 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(79,70,229,0.35)] cursor-pointer">
+            </button>
+            <button 
+              onClick={() => navigateToAuth('signup')} 
+              className="rounded-[10px] bg-indigo-600 px-[22px] py-[9px] text-[14px] font-semibold text-white shadow-[0_4px_12px_rgba(79,70,229,0.25)] transition-all hover:bg-indigo-700 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(79,70,229,0.35)] cursor-pointer"
+            >
               Sign up
             </button>
           </div>
@@ -213,7 +233,10 @@ LIMIT 1;`;
               An AI agent that converts natural language questions into validated SQL, executes them on your database, and returns clear, actionable insights.
             </p>
             <div className="flex items-center gap-4">
-              <button className="group inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-7 py-3.5 text-[15.5px] font-semibold text-white shadow-[0_14px_30px_-4px_rgba(79,70,229,0.45),0_4px_10px_-2px_rgba(79,70,229,0.2)] transition-all hover:bg-indigo-700 hover:-translate-y-0.5 hover:shadow-[0_18px_36px_-4px_rgba(79,70,229,0.55),0_6px_14px_-2px_rgba(79,70,229,0.3)] cursor-pointer">
+              <button 
+                onClick={() => navigateToAuth('signup')}
+                className="group inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-7 py-3.5 text-[15.5px] font-semibold text-white shadow-[0_14px_30px_-4px_rgba(79,70,229,0.45),0_4px_10px_-2px_rgba(79,70,229,0.2)] transition-all hover:bg-indigo-700 hover:-translate-y-0.5 hover:shadow-[0_18px_36px_-4px_rgba(79,70,229,0.55),0_6px_14px_-2px_rgba(79,70,229,0.3)] cursor-pointer"
+              >
                 <span>Get Started Free</span>
                 <ChevronRight size={18} className="transition-transform group-hover:translate-x-0.5 stroke-[2.5]" />
               </button>
