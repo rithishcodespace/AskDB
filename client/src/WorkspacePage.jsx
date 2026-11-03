@@ -2308,7 +2308,7 @@ export default function WorkspacePage({ user, onLogout }) {
                                   : 'bg-slate-100 text-slate-600 group-hover:bg-purple-50 group-hover:text-purple-700'
                               }`}>
                                 <Table2 size={13} />
-                                <span>{isExpanded ? 'Hide Result' : 'View Result'}</span>
+                                <span>{isExpanded ? 'Hide Result' : 'Preview Result'}</span>
                                 <ChevronDown
                                   size={13}
                                   className={`transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`}
