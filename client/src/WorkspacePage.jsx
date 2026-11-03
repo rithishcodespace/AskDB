@@ -24,7 +24,10 @@ import {
   ShieldCheck,
   User,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Eye,
+  EyeOff,
+  Info
 } from 'lucide-react';
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
@@ -193,16 +196,291 @@ export default function WorkspacePage({ onLogout }) {
     }
   ]);
 
-  // Demo Connections Form State
-  const [selectedDbType, setSelectedDbType] = useState('postgresql');
-  const [dbConfig, setDbConfig] = useState({
+  // Connections List State (Image 1 reference)
+  const [connections, setConnections] = useState([
+    {
+      id: 'conn-1',
+      name: "HEMANTHSV31's Org",
+      dbName: 'company_db',
+      type: 'PostgreSQL',
+      branch: 'main',
+      branchDefault: true,
+      compute: 'Primary',
+      computeStatus: 'IDLE',
+      database: 'neondb',
+      role: 'neondb_owner',
+      host: 'ep-soft-butterfly-a27rdeei-pooler.eu-central-1.aws.neon.tech',
+      port: '5432',
+      password: 'npg_8KjW9xLpQz2v',
+      connectionPooling: true,
+      plan: 'Free Plan',
+      projects: '3 projects',
+      tables: 14,
+      rows: '42,850'
+    },
+    {
+      id: 'conn-2',
+      name: "rithishcodespace's Org",
+      dbName: 'ecommerce_prod',
+      type: 'MySQL',
+      branch: 'main',
+      branchDefault: true,
+      compute: 'Primary',
+      computeStatus: 'IDLE',
+      database: 'ecommerce_store',
+      role: 'admin_user',
+      host: 'mysql-prod-01.askdb.tech',
+      port: '3306',
+      password: 'mysql_secure_pass_44',
+      connectionPooling: false,
+      plan: 'Free Plan',
+      projects: '1 project',
+      tables: 18,
+      rows: '124,100'
+    },
+    {
+      id: 'conn-3',
+      name: 'analytics_local',
+      dbName: 'analytics_db',
+      type: 'SQLite',
+      branch: 'local',
+      branchDefault: false,
+      compute: 'Embedded',
+      computeStatus: 'IDLE',
+      database: 'analytics.sqlite',
+      role: 'sqlite_owner',
+      host: 'local-file.sqlite',
+      port: 'File',
+      password: '',
+      connectionPooling: false,
+      plan: 'Local Dev',
+      projects: '1 project',
+      tables: 8,
+      rows: '18,500'
+    }
+  ]);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedConnection, setSelectedConnection] = useState(() => {
+    if (window.location.hash.includes('details=true')) {
+      return {
+        id: 'conn-1',
+        name: "HEMANTHSV31's Org",
+        dbName: 'company_db',
+        type: 'PostgreSQL',
+        branch: 'main',
+        branchDefault: true,
+        compute: 'Primary',
+        computeStatus: 'IDLE',
+        database: 'neondb',
+        role: 'neondb_owner',
+        host: 'ep-soft-butterfly-a27rdeei-pooler.eu-central-1.aws.neon.tech',
+        port: '5432',
+        password: 'npg_8KjW9xLpQz2v',
+        connectionPooling: true,
+        plan: 'Free Plan',
+        projects: '3 projects',
+        tables: 14,
+        rows: '42,850'
+      };
+    }
+    return null;
+  });
+  const [showCreateModal, setShowCreateModal] = useState(() => {
+    return window.location.hash.includes('create=true');
+  });
+  const [showPassword, setShowPassword] = useState(false);
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
+  const [detailsPooling, setDetailsPooling] = useState(true);
+
+  // Create Connection Form State
+  const [createMode, setCreateMode] = useState('string'); // 'string' | 'manual'
+  const [createUri, setCreateUri] = useState('');
+  const [createError, setCreateError] = useState(() => {
+    if (window.location.hash.includes('reject=true')) {
+      return 'Unsupported database "mongodb". AskDB only supports PostgreSQL, MySQL, and SQLite.';
+    }
+    return '';
+  });
+  const [createManual, setCreateManual] = useState({
+    engine: 'postgresql',
+    name: '',
     host: 'localhost',
     port: '5432',
-    database: 'company_db',
-    username: 'postgres',
-    password: '••••••••'
+    database: '',
+    username: '',
+    password: '',
+    ssl: true,
+    pooling: true
   });
-  const [connecting, setConnecting] = useState(false);
+
+  // Strict Validation: Reject any db other than PostgreSQL, MySQL, SQLite
+  const validateEngine = (strOrEngine) => {
+    const trimmed = (strOrEngine || '').trim();
+    if (!trimmed) {
+      return { valid: false, error: 'Please enter a connection string or details.' };
+    }
+
+    // Check URI protocol
+    const match = trimmed.match(/^([a-zA-Z0-9_+.-]+):\/\//);
+    if (match) {
+      const proto = match[1].toLowerCase();
+      if (proto === 'postgresql' || proto === 'postgres') return { valid: true, type: 'PostgreSQL' };
+      if (proto === 'mysql') return { valid: true, type: 'MySQL' };
+      if (proto === 'sqlite' || proto === 'sqlite3') return { valid: true, type: 'SQLite' };
+      
+      // REJECT any other protocol
+      return {
+        valid: false,
+        error: `Unsupported database "${proto}". AskDB only supports PostgreSQL, MySQL, and SQLite.`
+      };
+    }
+
+    // Check manual engine type
+    const lower = trimmed.toLowerCase();
+    if (lower === 'postgresql' || lower === 'mysql' || lower === 'sqlite') {
+      return { valid: true, type: lower === 'postgresql' ? 'PostgreSQL' : lower === 'mysql' ? 'MySQL' : 'SQLite' };
+    }
+
+    return {
+      valid: false,
+      error: `Unsupported database "${trimmed}". AskDB only supports PostgreSQL, MySQL, and SQLite.`
+    };
+  };
+
+  // Generate connection string matching Image 2
+  const getConnectionString = (conn, isPooling, isRevealed) => {
+    if (!conn) return '';
+    const pwd = isRevealed ? (conn.password || 'password123') : '****************';
+    if (conn.type === 'PostgreSQL') {
+      const pooler = isPooling ? '-pooler' : '';
+      return `postgresql://${conn.role}:${pwd}@ep-soft-butterfly-a27rdeei${pooler}.eu-central-1.aws.neon.tech/${conn.database}?sslmode=require`;
+    }
+    if (conn.type === 'MySQL') {
+      return `mysql://${conn.role}:${pwd}@${conn.host}:${conn.port}/${conn.database}?ssl-mode=REQUIRED`;
+    }
+    if (conn.type === 'SQLite') {
+      return `sqlite:///var/data/${conn.database}`;
+    }
+    return '';
+  };
+
+  const handleConnectConnection = (conn) => {
+    setConnectedDb({
+      name: conn.dbName || conn.name,
+      type: conn.type,
+      host: conn.host,
+      tables: conn.tables || 14,
+      rows: conn.rows || '42,850'
+    });
+    setSelectedConnection(null);
+    setShowCreateModal(false);
+    setNotifications(prev => [
+      {
+        id: Date.now(),
+        title: `Connected to ${conn.dbName || conn.name} (${conn.type})`,
+        desc: 'Connection active. Ready to run plain English queries.',
+        time: 'Just now',
+        unread: true
+      },
+      ...prev
+    ]);
+  };
+
+  const handleCreateSubmit = (e) => {
+    e.preventDefault();
+    setCreateError('');
+
+    if (createMode === 'string') {
+      const check = validateEngine(createUri);
+      if (!check.valid) {
+        setCreateError(check.error);
+        return;
+      }
+
+      let parsedDbName = 'my_database';
+      let parsedUser = 'db_owner';
+      try {
+        const url = new URL(createUri);
+        parsedDbName = url.pathname.replace('/', '') || 'my_database';
+        parsedUser = url.username || 'db_owner';
+      } catch (err) {
+        const parts = createUri.split('/');
+        if (parts.length > 3) parsedDbName = parts[parts.length - 1].split('?')[0];
+      }
+
+      const newConn = {
+        id: `conn-${Date.now()}`,
+        name: `${parsedDbName} connection`,
+        dbName: parsedDbName,
+        type: check.type,
+        branch: 'main',
+        branchDefault: true,
+        compute: 'Primary',
+        computeStatus: 'ACTIVE',
+        database: parsedDbName,
+        role: parsedUser,
+        host: 'ep-pooler.askdb.tech',
+        port: check.type === 'PostgreSQL' ? '5432' : check.type === 'MySQL' ? '3306' : 'File',
+        password: '••••••••',
+        connectionPooling: true,
+        plan: 'Custom Plan',
+        projects: '1 project',
+        tables: 12,
+        rows: '24,000'
+      };
+
+      setConnections(prev => [newConn, ...prev]);
+      handleConnectConnection(newConn);
+      setCreateUri('');
+    } else {
+      const check = validateEngine(createManual.engine);
+      if (!check.valid) {
+        setCreateError(check.error);
+        return;
+      }
+
+      if (!createManual.database.trim()) {
+        setCreateError('Database name is required.');
+        return;
+      }
+
+      const newConn = {
+        id: `conn-${Date.now()}`,
+        name: createManual.name || createManual.database,
+        dbName: createManual.database,
+        type: check.type,
+        branch: 'main',
+        branchDefault: true,
+        compute: 'Primary',
+        computeStatus: 'ACTIVE',
+        database: createManual.database,
+        role: createManual.username || 'owner',
+        host: createManual.host || 'localhost',
+        port: createManual.port || (check.type === 'PostgreSQL' ? '5432' : '3306'),
+        password: createManual.password || '••••••••',
+        connectionPooling: createManual.pooling,
+        plan: 'Custom Plan',
+        projects: '1 project',
+        tables: 10,
+        rows: '15,000'
+      };
+
+      setConnections(prev => [newConn, ...prev]);
+      handleConnectConnection(newConn);
+      setCreateManual({
+        engine: 'postgresql',
+        name: '',
+        host: 'localhost',
+        port: '5432',
+        database: '',
+        username: '',
+        password: '',
+        ssl: true,
+        pooling: true
+      });
+    }
+  };
 
   // Chat & Query State - initially empty to match screenshot perfectly!
   const [inputQuestion, setInputQuestion] = useState('');
@@ -804,146 +1082,541 @@ export default function WorkspacePage({ onLogout }) {
           )}
 
           {/* -------------------------------------------------------- */}
-          {/* VIEW B: CONNECTIONS (Connect DB interface)                */}
+          {/* VIEW B: CONNECTIONS (Image 1 & Image 2 implementation)   */}
           {/* -------------------------------------------------------- */}
           {activeTab === 'connections' && (
-            <div className="mx-auto max-w-[800px] space-y-6">
+            <div className="mx-auto max-w-[960px] space-y-6">
+              
+              {/* Page Title & Subtitle */}
               <div>
-                <h2 className="text-[24px] font-extrabold tracking-tight text-slate-900">
-                  Database Connections
+                <h2 className="text-[26px] font-extrabold tracking-tight text-slate-900">
+                  Your connections
                 </h2>
                 <p className="text-[14px] text-slate-500 mt-1">
-                  Connect your live database safely with read-only connection pooling and SSL encryption.
+                  Manage, inspect, and connect databases to your AskDB workspace.
                 </p>
               </div>
 
-              {/* Quick Connect Demo Banner */}
-              <div className="flex items-center justify-between rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-purple-50 to-white p-5 shadow-2xs">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[10.5px] font-bold text-white uppercase tracking-wider">
-                    Quick Start
-                  </span>
-                  <h3 className="text-[16px] font-bold text-slate-900 mt-1.5">
-                    Connect Ready-Made Demo Database (company_db)
-                  </h3>
-                  <p className="text-[13px] text-slate-600 mt-0.5">
-                    Explore AskDB with a pre-populated PostgreSQL database containing 42,000+ records.
-                  </p>
+              {/* Action Bar matching Image 1: Search on left, Create connection on right */}
+              <div className="flex items-center justify-between gap-4 pt-1">
+                
+                {/* Search input matching Image 1 */}
+                <div className="relative w-full max-w-[340px]">
+                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search for an organization or database..."
+                    className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-4 py-2 text-[13px] text-slate-800 placeholder-slate-400 shadow-2xs focus:border-indigo-500 focus:outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                 </div>
+
+                {/* + Create connection button matching Image 1 */}
                 <button
-                  onClick={() => handleConnectDemo('postgresql')}
-                  disabled={connecting}
-                  className="rounded-xl bg-indigo-600 px-5 py-2.5 text-[13.5px] font-semibold text-white shadow-md hover:bg-indigo-700 active:scale-95 transition-all cursor-pointer flex items-center gap-2"
+                  onClick={() => {
+                    setCreateError('');
+                    setShowCreateModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-[13.5px] font-semibold text-white shadow-xs transition-all cursor-pointer shrink-0"
                 >
-                  {connecting ? <RefreshCw size={15} className="animate-spin" /> : <Sparkles size={15} />}
-                  <span>{connectedDb?.name === 'company_db' ? 'Connected ✓' : 'Connect Demo DB'}</span>
+                  <Plus size={16} strokeWidth={2.5} />
+                  <span>Create connection</span>
                 </button>
               </div>
 
-              {/* Supported Engines Selection */}
-              <div className="grid grid-cols-3 gap-4">
-                {[
-                  { id: 'postgresql', name: 'PostgreSQL', port: '5432', logo: postgresLogo },
-                  { id: 'mysql', name: 'MySQL', port: '3306', logo: mysqlLogo },
-                  { id: 'sqlite', name: 'SQLite', port: 'File', isSqlite: true },
-                ].map((engine) => (
-                  <button
-                    key={engine.id}
-                    onClick={() => {
-                      setSelectedDbType(engine.id);
-                      setDbConfig(prev => ({ ...prev, port: engine.port }));
-                    }}
-                    className={`flex flex-col items-center justify-center p-5 rounded-2xl border-2 transition-all cursor-pointer ${
-                      selectedDbType === engine.id
-                        ? 'border-indigo-600 bg-indigo-50/30 shadow-2xs'
-                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
-                    }`}
-                  >
-                    <div className="h-10 w-10 flex items-center justify-center mb-2">
-                      {engine.isSqlite ? (
-                        <SQLiteIcon size={32} />
-                      ) : (
-                        <img src={engine.logo} alt={engine.name} className="h-8 w-8 object-contain" />
-                      )}
-                    </div>
-                    <span className="text-[14px] font-bold text-slate-900">{engine.name}</span>
-                    <span className="text-[11px] font-medium text-slate-400 mt-0.5">Port {engine.port}</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Connection Credentials Form */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
-                <h4 className="text-[15px] font-bold text-slate-900">
-                  Connection Configuration
-                </h4>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="text-[12px] font-semibold text-slate-700 block mb-1">Host / Server URL</label>
-                    <input
-                      type="text"
-                      value={dbConfig.host}
-                      onChange={(e) => setDbConfig({ ...dbConfig, host: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-[13px] text-slate-800 focus:border-indigo-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[12px] font-semibold text-slate-700 block mb-1">Port</label>
-                    <input
-                      type="text"
-                      value={dbConfig.port}
-                      onChange={(e) => setDbConfig({ ...dbConfig, port: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-[13px] text-slate-800 focus:border-indigo-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[12px] font-semibold text-slate-700 block mb-1">Database Name</label>
-                    <input
-                      type="text"
-                      value={dbConfig.database}
-                      onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-[13px] text-slate-800 focus:border-indigo-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[12px] font-semibold text-slate-700 block mb-1">Username</label>
-                    <input
-                      type="text"
-                      value={dbConfig.username}
-                      onChange={(e) => setDbConfig({ ...dbConfig, username: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-[13px] text-slate-800 focus:border-indigo-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-4 border-t border-slate-100">
-                  <div className="flex items-center gap-2 text-[12px] text-emerald-600 font-medium">
-                    <ShieldCheck size={16} />
-                    <span>SSL Encrypted Connection</span>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    {connectedDb && (
-                      <button
-                        onClick={handleDisconnect}
-                        className="rounded-xl border border-rose-200 px-4 py-2 text-[13px] font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+              {/* Connections Grid matching Image 1 cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                {connections
+                  .filter(c => 
+                    c.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                    c.database.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                    c.type.toLowerCase().includes(searchQuery.toLowerCase())
+                  )
+                  .map((conn) => {
+                    const isCurrent = connectedDb && (connectedDb.name === conn.dbName || connectedDb.name === conn.name);
+                    return (
+                      <div
+                        key={conn.id}
+                        onClick={() => {
+                          setSelectedConnection(conn);
+                          setShowPassword(false);
+                          setDetailsPooling(conn.connectionPooling ?? true);
+                        }}
+                        className={`group flex items-center justify-between p-4 rounded-2xl border transition-all cursor-pointer ${
+                          isCurrent
+                            ? 'border-emerald-300 bg-emerald-50/20 shadow-xs hover:border-emerald-400'
+                            : 'border-slate-200/90 bg-white hover:border-indigo-300 hover:shadow-md'
+                        }`}
                       >
-                        Disconnect
-                      </button>
-                    )}
-                    <button
-                      onClick={() => handleConnectDemo(selectedDbType)}
-                      disabled={connecting}
-                      className="rounded-xl bg-indigo-600 px-6 py-2 text-[13px] font-semibold text-white shadow-sm hover:bg-indigo-700 transition-colors cursor-pointer flex items-center gap-2"
-                    >
-                      {connecting ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
-                      <span>Save & Connect</span>
-                    </button>
+                        <div className="flex items-center gap-3.5">
+                          {/* Engine Icon */}
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/70 shadow-2xs group-hover:scale-105 transition-transform">
+                            {conn.type === 'PostgreSQL' && (
+                              <img src={postgresLogo} alt="PostgreSQL" className="h-6 w-6 object-contain" />
+                            )}
+                            {conn.type === 'MySQL' && (
+                              <img src={mysqlLogo} alt="MySQL" className="h-6 w-6 object-contain" />
+                            )}
+                            {conn.type === 'SQLite' && (
+                              <SQLiteIcon size={24} />
+                            )}
+                          </div>
+
+                          {/* Info Text */}
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="text-[14.5px] font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
+                                {conn.name}
+                              </h4>
+                            </div>
+                            <p className="text-[12px] text-slate-500 mt-0.5">
+                              {conn.plan} · {conn.projects || `${conn.tables} tables`}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Status Badge */}
+                        <div>
+                          {isCurrent ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              <span>Connected</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors">
+                              <span>Details →</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+
+              {/* Empty Search Result */}
+              {connections.filter(c => c.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
+                <div className="py-12 text-center">
+                  <p className="text-[14px] text-slate-500">No connections match "{searchQuery}"</p>
+                </div>
+              )}
+
+              {/* ======================================================== */}
+              {/* DETAILS MODAL: Exact 1:1 match with Image 2              */}
+              {/* ======================================================== */}
+              {selectedConnection && (
+                <div 
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-2xs p-4 animate-in fade-in duration-150"
+                  onClick={() => setSelectedConnection(null)}
+                >
+                  <div 
+                    className="w-full max-w-[620px] rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-150"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    
+                    {/* Top Row: Branch & Compute */}
+                    <div className="grid grid-cols-2 gap-4 mb-4">
+                      {/* Branch */}
+                      <div>
+                        <label className="text-[13px] font-semibold text-slate-700 block mb-1.5">Branch</label>
+                        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-2xs">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[13.5px] font-medium text-slate-800">{selectedConnection.branch}</span>
+                            {selectedConnection.branchDefault && (
+                              <span className="rounded-sm bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                                DEFAULT
+                              </span>
+                            )}
+                          </div>
+                          <ChevronDown size={14} className="text-slate-400" />
+                        </div>
+                      </div>
+
+                      {/* Compute */}
+                      <div>
+                        <label className="text-[13px] font-semibold text-slate-700 block mb-1.5">Compute</label>
+                        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-2xs">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[13.5px] font-medium text-slate-800">{selectedConnection.compute}</span>
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
+                              <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                              <span>{selectedConnection.computeStatus}</span>
+                            </span>
+                          </div>
+                          <ChevronDown size={14} className="text-slate-400" />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Second Row: Database & Role */}
+                    <div className="grid grid-cols-2 gap-4 mb-4">
+                      {/* Database */}
+                      <div>
+                        <label className="text-[13px] font-semibold text-slate-700 block mb-1.5">Database</label>
+                        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-2xs">
+                          <span className="text-[13.5px] font-medium text-slate-800">{selectedConnection.database}</span>
+                          <ChevronDown size={14} className="text-slate-400" />
+                        </div>
+                      </div>
+
+                      {/* Role with Reset Password */}
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-[13px] font-semibold text-slate-700">Role</label>
+                          <button 
+                            type="button" 
+                            onClick={() => alert('Password reset link sent to your registered account.')}
+                            className="text-[12px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+                          >
+                            Reset password
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-2xs">
+                          <span className="text-[13.5px] font-medium text-slate-800">{selectedConnection.role}</span>
+                          <ChevronDown size={14} className="text-slate-400" />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Third Row: Connection String selector & Connection Pooling toggle */}
+                    <div className="flex items-center justify-between mb-3 pt-1">
+                      <div className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-800 cursor-pointer">
+                        <span>Connection string</span>
+                        <ChevronDown size={14} className="text-slate-500" />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {/* Toggle switch */}
+                        <button
+                          type="button"
+                          onClick={() => setDetailsPooling(!detailsPooling)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                            detailsPooling ? 'bg-indigo-600' : 'bg-slate-300'
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                              detailsPooling ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                        <span className="text-[13px] font-medium text-slate-700">Connection pooling</span>
+                        <Info size={14} className="text-slate-400" />
+                      </div>
+                    </div>
+
+                    {/* Code Snippet Box matching Image 2 */}
+                    <div className="rounded-xl border border-slate-200 bg-[#f8fafc] p-4 mb-5 shadow-2xs">
+                      <p className="font-mono text-[12px] leading-relaxed text-slate-800 break-all select-all m-0 pb-3">
+                        {getConnectionString(selectedConnection, detailsPooling, showPassword)}
+                      </p>
+
+                      <div className="flex items-center justify-between border-t border-slate-200/60 pt-3">
+                        {/* Show password button */}
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                          <span>{showPassword ? 'Hide password' : 'Show password'}</span>
+                        </button>
+
+                        {/* Copy snippet button */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(getConnectionString(selectedConnection, detailsPooling, true));
+                            setCopiedSnippet(true);
+                            setTimeout(() => setCopiedSnippet(false), 2000);
+                          }}
+                          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 hover:text-indigo-600 transition-colors cursor-pointer"
+                        >
+                          {copiedSnippet ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
+                          <span>{copiedSnippet ? 'Copied!' : 'Copy snippet'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Modal Footer matching Image 2 */}
+                    <div className="flex items-center justify-between pt-2">
+                      <p className="text-[11.5px] text-slate-500 m-0">
+                        Your password is saved in a secure storage vault.{' '}
+                        <a href="#connections" className="text-indigo-600 hover:underline inline-flex items-center gap-0.5 font-medium">
+                          Learn more about connecting <ExternalLink size={11} className="inline ml-0.5" />
+                        </a>
+                      </p>
+
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        {/* Connect / Disconnect button */}
+                        {connectedDb && (connectedDb.name === selectedConnection.dbName || connectedDb.name === selectedConnection.name) ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleDisconnect();
+                              setSelectedConnection(null);
+                            }}
+                            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-[13px] font-semibold text-rose-600 hover:bg-rose-100 transition-all cursor-pointer"
+                          >
+                            Disconnect
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleConnectConnection(selectedConnection)}
+                            className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2 text-[13px] font-semibold text-white shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                          >
+                            <Check size={14} />
+                            <span>Connect</span>
+                          </button>
+                        )}
+
+                        {/* Close button matching Image 2 */}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedConnection(null)}
+                          className="rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-5 py-2 text-[13px] font-semibold shadow-xs transition-all cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+
                   </div>
                 </div>
+              )}
 
-              </div>
+              {/* ======================================================== */}
+              {/* CREATE CONNECTION MODAL (Both String & Manual Entry)     */}
+              {/* ======================================================== */}
+              {showCreateModal && (
+                <div 
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-2xs p-4 animate-in fade-in duration-150"
+                  onClick={() => setShowCreateModal(false)}
+                >
+                  <div 
+                    className="w-full max-w-[620px] rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-150"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    
+                    {/* Modal Title */}
+                    <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+                      <div>
+                        <h3 className="text-[17px] font-extrabold text-slate-900">
+                          Create Database Connection
+                        </h3>
+                        <p className="text-[12.5px] text-slate-500 mt-0.5">
+                          Connect PostgreSQL, MySQL, or SQLite via connection string or manual parameters.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => setShowCreateModal(false)}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+
+                    {/* Tabs: Connection string vs Manual entry */}
+                    <div className="flex items-center gap-2 p-1 bg-slate-100 rounded-xl mb-4">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateMode('string');
+                          setCreateError('');
+                        }}
+                        className={`flex-1 py-1.5 text-[13px] font-bold rounded-lg transition-all cursor-pointer ${
+                          createMode === 'string' 
+                            ? 'bg-white text-slate-900 shadow-xs' 
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Connection String
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateMode('manual');
+                          setCreateError('');
+                        }}
+                        className={`flex-1 py-1.5 text-[13px] font-bold rounded-lg transition-all cursor-pointer ${
+                          createMode === 'manual' 
+                            ? 'bg-white text-slate-900 shadow-xs' 
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Manual Entry
+                      </button>
+                    </div>
+
+                    {/* Rejection / Validation Error Alert */}
+                    {createError && (
+                      <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-rose-800 text-[12.5px] flex items-start gap-2.5">
+                        <AlertCircle size={16} className="text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold text-rose-900">Connection Rejected</p>
+                          <p className="mt-0.5 text-rose-700 leading-snug">{createError}</p>
+                        </div>
+                      </div>
+                    )}
+
+                    <form onSubmit={handleCreateSubmit}>
+                      
+                      {/* TAB 1: Connection string */}
+                      {createMode === 'string' && (
+                        <div className="space-y-3 mb-5">
+                          <div>
+                            <label className="text-[12.5px] font-semibold text-slate-700 block mb-1.5">
+                              URI Connection String
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={createUri}
+                              onChange={(e) => {
+                                setCreateUri(e.target.value);
+                                if (createError) setCreateError('');
+                              }}
+                              placeholder="postgresql://user:password@host:5432/dbname?sslmode=require"
+                              className="w-full rounded-xl border border-slate-200 bg-[#f8fafc] p-3 font-mono text-[12.5px] text-slate-800 focus:border-indigo-500 focus:bg-white focus:outline-none transition-colors"
+                            />
+                          </div>
+
+                          <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-[12px] text-slate-600 space-y-1">
+                            <p className="font-semibold text-slate-800">Supported URI formats:</p>
+                            <p className="font-mono text-[11px] text-indigo-700">postgresql://user:password@host:5432/dbname</p>
+                            <p className="font-mono text-[11px] text-indigo-700">mysql://user:password@host:3306/dbname</p>
+                            <p className="font-mono text-[11px] text-indigo-700">sqlite:///path/to/database.db</p>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* TAB 2: Manual entry */}
+                      {createMode === 'manual' && (
+                        <div className="space-y-3 mb-5">
+                          {/* Engine Selector */}
+                          <div>
+                            <label className="text-[12.5px] font-semibold text-slate-700 block mb-1.5">
+                              Database Engine
+                            </label>
+                            <select
+                              value={createManual.engine}
+                              onChange={(e) => {
+                                const selected = e.target.value;
+                                setCreateManual({
+                                  ...createManual,
+                                  engine: selected,
+                                  port: selected === 'postgresql' ? '5432' : selected === 'mysql' ? '3306' : 'File'
+                                });
+                                // Validate engine immediately
+                                const check = validateEngine(selected);
+                                if (!check.valid) {
+                                  setCreateError(check.error);
+                                } else {
+                                  setCreateError('');
+                                }
+                              }}
+                              className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-[13px] text-slate-800 focus:border-indigo-500 focus:outline-none"
+                            >
+                              <optgroup label="Supported Databases">
+                                <option value="postgresql">PostgreSQL (Supported)</option>
+                                <option value="mysql">MySQL (Supported)</option>
+                                <option value="sqlite">SQLite (Supported)</option>
+                              </optgroup>
+                              <optgroup label="Other Engines (Will be rejected)">
+                                <option value="mongodb">MongoDB (Not supported)</option>
+                                <option value="sqlserver">Microsoft SQL Server (Not supported)</option>
+                                <option value="oracle">Oracle Database (Not supported)</option>
+                                <option value="redis">Redis (Not supported)</option>
+                              </optgroup>
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="text-[12px] font-semibold text-slate-700 block mb-1">Host / Endpoint</label>
+                              <input
+                                type="text"
+                                value={createManual.host}
+                                onChange={(e) => setCreateManual({ ...createManual, host: e.target.value })}
+                                placeholder="localhost or cloud url"
+                                className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[12px] font-semibold text-slate-700 block mb-1">Port</label>
+                              <input
+                                type="text"
+                                value={createManual.port}
+                                onChange={(e) => setCreateManual({ ...createManual, port: e.target.value })}
+                                className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[12px] font-semibold text-slate-700 block mb-1">Database Name</label>
+                              <input
+                                type="text"
+                                value={createManual.database}
+                                onChange={(e) => setCreateManual({ ...createManual, database: e.target.value })}
+                                placeholder="e.g. production_db"
+                                className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[12px] font-semibold text-slate-700 block mb-1">Username / Role</label>
+                              <input
+                                type="text"
+                                value={createManual.username}
+                                onChange={(e) => setCreateManual({ ...createManual, username: e.target.value })}
+                                placeholder="e.g. postgres"
+                                className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="text-[12px] font-semibold text-slate-700 block mb-1">Password</label>
+                            <input
+                              type="password"
+                              value={createManual.password}
+                              onChange={(e) => setCreateManual({ ...createManual, password: e.target.value })}
+                              placeholder="••••••••••••"
+                              className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Modal Footer */}
+                      <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => setShowCreateModal(false)}
+                          className="rounded-xl border border-slate-200 px-4 py-2 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                        >
+                          Close
+                        </button>
+                        <button
+                          type="submit"
+                          className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 text-[13px] font-semibold shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Check size={14} />
+                          <span>Connect & Save</span>
+                        </button>
+                      </div>
+
+                    </form>
+
+                  </div>
+                </div>
+              )}
 
             </div>
           )}
