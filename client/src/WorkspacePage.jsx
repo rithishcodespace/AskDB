@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Menu,
   MessageSquare,
@@ -109,6 +109,57 @@ export default function WorkspacePage({ onLogout }) {
     return window.location.hash.includes('notifications=open');
   });
   const [dbDropdownOpen, setDbDropdownOpen] = useState(false);
+
+  // Refs for click-outside detection
+  const userMenuRef = useRef(null);
+  const dbDropdownRef = useRef(null);
+
+  // Close User Menu on click outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
+        setUserMenuOpen(false);
+      }
+    };
+    if (userMenuOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('touchstart', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
+  }, [userMenuOpen]);
+
+  // Close Database Dropdown on click outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (dbDropdownRef.current && !dbDropdownRef.current.contains(event.target)) {
+        setDbDropdownOpen(false);
+      }
+    };
+    if (dbDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('touchstart', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
+  }, [dbDropdownOpen]);
+
+  // Close on Escape key
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setUserMenuOpen(false);
+        setDbDropdownOpen(false);
+        setNotificationsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   // Connected Database State (null by default; or object when connected)
   const [connectedDb, setConnectedDb] = useState(() => {
@@ -345,7 +396,7 @@ export default function WorkspacePage({ onLogout }) {
         </div>
 
         {/* Sidebar Bottom: User Profile Card */}
-        <div className="relative p-3.5 border-t border-slate-100 min-w-[260px]">
+        <div ref={userMenuRef} className="relative p-3.5 border-t border-slate-100 min-w-[260px]">
           <button
             onClick={() => setUserMenuOpen(!userMenuOpen)}
             className="w-full flex items-center justify-between p-2 rounded-2xl border border-slate-200/80 hover:border-slate-300 hover:bg-slate-50/70 transition-all cursor-pointer group"
@@ -470,7 +521,7 @@ export default function WorkspacePage({ onLogout }) {
               </button>
             ) : (
               /* If CONNECTED: Show connected db name with live status */
-              <div className="relative">
+              <div ref={dbDropdownRef} className="relative">
                 <button
                   onClick={() => setDbDropdownOpen(!dbDropdownOpen)}
                   className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-[13px] font-semibold text-slate-800 shadow-2xs hover:border-slate-300 hover:bg-slate-50 transition-all cursor-pointer"
