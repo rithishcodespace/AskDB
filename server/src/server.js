@@ -5,6 +5,7 @@ const createError = require("http-errors");
 const morgan = require("morgan");
 const cors = require("cors");
 const cookieParser = require("cookie-parser")
+const {pool, connectDb} = require("../src/configs/database");
 const PORT = process.env.PORT || 3000;
 
 app.use(cors({
@@ -44,6 +45,13 @@ app.use((error, req, res, next) => {
     });
 });
 
-app.listen(PORT, () => {
-    console.log(`server running on https://${process.env.host}:${PORT}}`);
-})
+connectDb()
+    .then(() => {
+        app.listen(PORT, () => {
+            console.log(`server is running on http://${process.env.host}:${PORT}}`);
+        })
+    })
+    .catch((error) => {
+        console.error("Database connection failed:", error.message);
+        process.exit(1);
+    });
