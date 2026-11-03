@@ -6,6 +6,7 @@ import {
   History,
   ChevronDown,
   ChevronRight,
+  ChevronLeft,
   Bell,
   LogOut,
   Plus,
@@ -27,7 +28,8 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
-  Info
+  Info,
+  Code2
 } from 'lucide-react';
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
@@ -555,10 +557,63 @@ export default function WorkspacePage({ onLogout }) {
     }
   };
 
-  // Chat & Query State - initially empty to match screenshot perfectly!
+  // Chat & Query State
   const [inputQuestion, setInputQuestion] = useState('');
-  const [chatHistory, setChatHistory] = useState([]);
+  const [chatHistory, setChatHistory] = useState(() => {
+    if (window.location.hash.includes('chat=demo') || window.location.hash.includes('chat=paginated')) {
+      return [
+        {
+          id: 'demo-query-1',
+          question: 'Top 5 customers by revenue',
+          sql: `SELECT company, country, SUM(total_amount) AS revenue, COUNT(o.id) AS orders_count\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nGROUP BY company, country\nORDER BY revenue DESC;`,
+          time: '14ms',
+          columns: ['company', 'country', 'revenue', 'orders_count'],
+          rows: [
+            ['Acme Corp', 'United States', '$482,900', '142'],
+            ['Globex Inc', 'Germany', '$340,120', '98'],
+            ['Soylent Corp', 'United Kingdom', '$289,450', '85'],
+            ['Initech Ltd', 'Canada', '$245,600', '74'],
+            ['Umbrella Corp', 'Japan', '$210,300', '63'],
+            ['Stark Industries', 'United States', '$195,800', '59'],
+            ['Wayne Enterprises', 'United States', '$182,400', '51'],
+            ['Cyberdyne Systems', 'Germany', '$164,200', '48'],
+            ['Hooli Inc', 'United States', '$148,900', '42'],
+            ['Massive Dynamic', 'United Kingdom', '$135,400', '39'],
+            ['Pied Piper', 'United States', '$121,000', '35'],
+            ['Dunder Mifflin', 'United States', '$98,500', '28']
+          ]
+        }
+      ];
+    }
+    return [];
+  });
   const [copiedId, setCopiedId] = useState(null);
+
+  // View mode per message ID: 'result' (default) or 'sql' (replaces current result with SQL query)
+  const [chatViewModeMap, setChatViewModeMap] = useState(() => {
+    if (window.location.hash.includes('view=sql') || window.location.hash.includes('sql=expanded')) {
+      return { 'demo-query-1': 'sql' };
+    }
+    return {};
+  });
+
+  const getViewMode = (id) => chatViewModeMap[id] || 'result';
+  const toggleViewMode = (id) => {
+    setChatViewModeMap(prev => ({
+      ...prev,
+      [id]: prev[id] === 'sql' ? 'result' : 'sql'
+    }));
+  };
+
+  // Pagination state per message ID (defaults to page 1)
+  const [chatPageMap, setChatPageMap] = useState({});
+  const getPage = (id) => chatPageMap[id] || 1;
+  const setPage = (id, page) => {
+    setChatPageMap(prev => ({
+      ...prev,
+      [id]: page
+    }));
+  };
 
   // Tab configurations
   const navItems = [
@@ -643,40 +698,59 @@ export default function WorkspacePage({ onLogout }) {
     ]);
   };
 
-  const handleSendQuestion = (e) => {
-    e.preventDefault();
-    if (!inputQuestion.trim()) return;
+  const executeQuestion = (queryText) => {
+    const text = (queryText || '').trim();
+    if (!text) return;
 
-    const qLower = inputQuestion.toLowerCase();
-    let sql = `SELECT department, AVG(salary) AS average_salary\nFROM employees\nGROUP BY department\nORDER BY average_salary DESC\nLIMIT 3;`;
-    let cols = ['department', 'average_salary'];
+    const qLower = text.toLowerCase();
+    let sql = `SELECT department, AVG(salary) AS average_salary, COUNT(*) AS headcount, location\nFROM employees\nGROUP BY department, location\nORDER BY average_salary DESC;`;
+    let cols = ['department', 'average_salary', 'headcount', 'location'];
     let rows = [
-      ['Engineering', '128,450'],
-      ['Product', '118,200'],
-      ['Sales', '105,760']
+      ['Engineering', '$128,450', '52', 'San Francisco, CA'],
+      ['Product & Design', '$118,200', '24', 'New York, NY'],
+      ['Sales & Growth', '$105,760', '38', 'Austin, TX'],
+      ['Marketing', '$94,200', '19', 'Chicago, IL'],
+      ['Finance & Ops', '$91,500', '15', 'Boston, MA'],
+      ['Customer Success', '$78,400', '28', 'Remote'],
+      ['Human Resources', '$76,800', '12', 'Seattle, WA'],
+      ['Legal & Compliance', '$135,000', '6', 'Washington, DC']
     ];
 
     if (qLower.includes('customer') || qLower.includes('revenue')) {
-      sql = `SELECT company, country, SUM(total_amount) AS revenue\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nGROUP BY company, country\nORDER BY revenue DESC\nLIMIT 3;`;
-      cols = ['company', 'country', 'revenue'];
+      sql = `SELECT company, country, SUM(total_amount) AS revenue, COUNT(o.id) AS orders_count\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nGROUP BY company, country\nORDER BY revenue DESC;`;
+      cols = ['company', 'country', 'revenue', 'orders_count'];
       rows = [
-        ['Acme Corp', 'United States', '$482,900'],
-        ['Globex Inc', 'Germany', '$340,120'],
-        ['Soylent Corp', 'United Kingdom', '$289,450']
+        ['Acme Corp', 'United States', '$482,900', '142'],
+        ['Globex Inc', 'Germany', '$340,120', '98'],
+        ['Soylent Corp', 'United Kingdom', '$289,450', '85'],
+        ['Initech Ltd', 'Canada', '$245,600', '74'],
+        ['Umbrella Corp', 'Japan', '$210,300', '63'],
+        ['Stark Industries', 'United States', '$195,800', '59'],
+        ['Wayne Enterprises', 'United States', '$182,400', '51'],
+        ['Cyberdyne Systems', 'Germany', '$164,200', '48'],
+        ['Hooli Inc', 'United States', '$148,900', '42'],
+        ['Massive Dynamic', 'United Kingdom', '$135,400', '39'],
+        ['Pied Piper', 'United States', '$121,000', '35'],
+        ['Dunder Mifflin', 'United States', '$98,500', '28']
       ];
     } else if (qLower.includes('count') || qLower.includes('employee')) {
-      sql = `SELECT department, COUNT(*) AS employee_count\nFROM employees\nGROUP BY department\nORDER BY employee_count DESC;`;
-      cols = ['department', 'employee_count'];
+      sql = `SELECT department, COUNT(*) AS employee_count, ROUND(AVG(years_experience), 1) AS avg_exp\nFROM employees\nGROUP BY department\nORDER BY employee_count DESC;`;
+      cols = ['department', 'employee_count', 'avg_exp'];
       rows = [
-        ['Engineering', '52'],
-        ['Sales', '38'],
-        ['Product', '24']
+        ['Engineering', '52', '4.8 yrs'],
+        ['Sales & Business Dev', '38', '3.5 yrs'],
+        ['Customer Support', '28', '2.4 yrs'],
+        ['Product Management', '24', '5.2 yrs'],
+        ['Marketing', '19', '3.1 yrs'],
+        ['Operations', '16', '4.0 yrs'],
+        ['Finance', '15', '5.5 yrs'],
+        ['Human Resources', '12', '4.2 yrs']
       ];
     }
 
     const newQuery = {
       id: Date.now().toString(),
-      question: inputQuestion,
+      question: text,
       sql,
       time: '14ms',
       columns: cols,
@@ -685,6 +759,11 @@ export default function WorkspacePage({ onLogout }) {
 
     setChatHistory(prev => [...prev, newQuery]);
     setInputQuestion('');
+  };
+
+  const handleSendQuestion = (e) => {
+    e.preventDefault();
+    executeQuestion(inputQuestion);
   };
 
   const unreadCount = notifications.filter(n => n.unread).length;
@@ -1040,7 +1119,7 @@ export default function WorkspacePage({ onLogout }) {
                         <button
                           key={idx}
                           onClick={() => {
-                            setInputQuestion(suggestion);
+                            executeQuestion(suggestion);
                           }}
                           className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-[13px] font-semibold text-slate-700 shadow-2xs hover:border-purple-300 hover:bg-purple-50/40 hover:text-purple-700 transition-all cursor-pointer"
                         >
@@ -1067,59 +1146,203 @@ export default function WorkspacePage({ onLogout }) {
                       </div>
                     </div>
 
-                    {/* AI Response Block with SQL & Result Table */}
-                    <div className="flex items-start gap-3 max-w-[90%]">
+                    {/* AI Response Block: Swaps between Result Table and SQL Query */}
+                    <div className="flex items-start gap-3 max-w-[92%]">
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-purple-700 text-white shadow-xs">
                         <DbDiscsIcon size={16} />
                       </div>
 
                       <div className="flex-1 space-y-3">
-                        <p className="text-[13.5px] font-medium text-slate-700">
-                          Here's the result:
-                        </p>
+                        {/* Header Row: Title & Action Button */}
+                        {getViewMode(item.id) === 'result' ? (
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="text-[13.5px] font-semibold text-slate-800">
+                              Here's the result:
+                            </p>
 
-                        {/* Generated SQL snippet box */}
-                        <div className="rounded-xl border border-purple-100 bg-[#f9f8ff] p-3 shadow-2xs">
-                          <div className="flex items-center justify-between pb-2 mb-2 border-b border-purple-100/60">
-                            <span className="font-mono text-[11px] font-bold text-purple-700 flex items-center gap-1.5">
-                              <span>&lt;/&gt;</span>
-                              <span>Generated SQL</span>
-                              <span className="font-sans text-[10px] font-normal text-slate-400">({item.time})</span>
-                            </span>
+                            {/* Button to replace result with SQL Query */}
                             <button
-                              onClick={() => handleCopy(item.id, item.sql)}
-                              className="text-slate-400 hover:text-indigo-600 p-1 rounded transition-colors cursor-pointer"
-                              title="Copy SQL"
+                              type="button"
+                              onClick={() => toggleViewMode(item.id)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50/90 hover:bg-purple-100 text-purple-700 px-3 py-1.5 text-[12px] font-semibold transition-all shadow-2xs cursor-pointer active:scale-95"
+                              title="Replace result view with generated SQL query"
                             >
-                              {copiedId === item.id ? <CheckCheck size={14} className="text-emerald-500" /> : <Copy size={14} />}
+                              <Code2 size={13} className="text-purple-600" />
+                              <span>View SQL Query</span>
+                              <span className="rounded bg-purple-200/60 px-1.5 py-0.2 font-mono text-[10.5px] text-purple-800 font-medium">
+                                {item.time || '14ms'}
+                              </span>
                             </button>
                           </div>
-                          <pre className="font-mono text-[11.5px] leading-relaxed text-slate-800 m-0 overflow-x-auto">
-                            <code>{item.sql}</code>
-                          </pre>
-                        </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2">
+                              <p className="text-[13.5px] font-semibold text-slate-800">
+                                Generated SQL Query:
+                              </p>
+                              <span className="rounded-full bg-purple-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-purple-700">
+                                {item.time || '14ms'}
+                              </span>
+                            </div>
 
-                        {/* Result Table Preview */}
-                        <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-2xs">
-                          <table className="w-full text-left text-[13px]">
-                            <thead className="border-b border-slate-100 bg-[#f8fafc] text-[12px] font-bold text-slate-700">
-                              <tr>
-                                {item.columns.map((col, idx) => (
-                                  <th key={idx} className="px-4 py-2.5 capitalize">{col.replace('_', ' ')}</th>
+                            <div className="flex items-center gap-2">
+                              {/* Copy SQL Button */}
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(item.id, item.sql)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-2.5 py-1.5 text-[11.5px] font-semibold transition-all shadow-2xs cursor-pointer active:scale-95"
+                                title="Copy SQL"
+                              >
+                                {copiedId === item.id ? (
+                                  <>
+                                    <CheckCheck size={12} className="text-emerald-500" />
+                                    <span className="text-emerald-600">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} />
+                                    <span>Copy SQL</span>
+                                  </>
+                                )}
+                              </button>
+
+                              {/* Button to switch back to Result Table */}
+                              <button
+                                type="button"
+                                onClick={() => toggleViewMode(item.id)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-purple-700 px-3 py-1.5 text-[12px] font-semibold transition-all shadow-2xs cursor-pointer active:scale-95"
+                                title="Switch back to result table"
+                              >
+                                <Table2 size={13} className="text-purple-600" />
+                                <span>View Result Table</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* CONTENT: Either Result Table (default) OR SQL Query (replaces table) */}
+                        {getViewMode(item.id) === 'result' ? (
+                          /* Result Table extending comfortably into the vertical space */
+                          (() => {
+                            const pageSize = 8;
+                            const currentPage = getPage(item.id);
+                            const totalRows = item.rows.length;
+                            const totalPages = Math.ceil(totalRows / pageSize);
+                            const startIdx = (currentPage - 1) * pageSize;
+                            const endIdx = Math.min(startIdx + pageSize, totalRows);
+                            const paginatedRows = item.rows.slice(startIdx, endIdx);
+
+                            return (
+                              <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-2xs transition-all">
+                                <table className="w-full text-left text-[13px]">
+                                  <thead className="border-b border-slate-100 bg-[#f8fafc] text-[12px] font-bold text-slate-700">
+                                    <tr>
+                                      {item.columns.map((col, idx) => (
+                                        <th key={idx} className="px-4 py-3 capitalize">{col.replace(/_/g, ' ')}</th>
+                                      ))}
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 text-slate-800">
+                                    {paginatedRows.map((row, rIdx) => (
+                                      <tr key={rIdx} className="hover:bg-slate-50/60 transition-colors">
+                                        {row.map((cell, cIdx) => (
+                                          <td key={cIdx} className="px-4 py-3 font-medium">{cell}</td>
+                                        ))}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+
+                                {/* Pagination footer bar */}
+                                {totalRows > pageSize && (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-[#f8fafc]/80 px-4 py-2.5 text-[12px] text-slate-500">
+                                    <div>
+                                      Showing <span className="font-bold text-slate-700">{startIdx + 1}</span> to <span className="font-bold text-slate-700">{endIdx}</span> of <span className="font-bold text-slate-700">{totalRows}</span> results
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={currentPage <= 1}
+                                        onClick={() => setPage(item.id, currentPage - 1)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-2xs transition-all active:scale-95"
+                                      >
+                                        <ChevronLeft size={13} />
+                                        <span>Previous</span>
+                                      </button>
+
+                                      <div className="flex items-center gap-1">
+                                        {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+                                          <button
+                                            key={pageNum}
+                                            type="button"
+                                            onClick={() => setPage(item.id, pageNum)}
+                                            className={`h-7 min-w-[28px] px-2 rounded-lg text-[11.5px] font-bold transition-all cursor-pointer ${
+                                              pageNum === currentPage
+                                                ? 'bg-purple-600 text-white shadow-2xs'
+                                                : 'text-slate-600 hover:bg-slate-200/60'
+                                            }`}
+                                          >
+                                            {pageNum}
+                                          </button>
+                                        ))}
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        disabled={currentPage >= totalPages}
+                                        onClick={() => setPage(item.id, currentPage + 1)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-2xs transition-all active:scale-95"
+                                      >
+                                        <span>Next</span>
+                                        <ChevronRight size={13} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          /* SQL Query Card that REPLACES the result table */
+                          <div className="overflow-hidden rounded-xl border border-purple-200/80 bg-[#fbfaff] shadow-2xs transition-all">
+                            <div className="flex items-center justify-between border-b border-purple-100 bg-purple-50/60 px-4 py-2.5">
+                              <span className="font-mono text-[11.5px] font-bold text-purple-700 flex items-center gap-1.5">
+                                <span className="font-mono text-[11px]">&lt;/&gt;</span>
+                                <span>Validated SQL Statement</span>
+                                <span className="font-sans text-[10.5px] font-normal text-slate-400">({item.time})</span>
+                              </span>
+                              <span className="text-[11px] font-medium text-emerald-600 flex items-center gap-1">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+                                Syntax verified
+                              </span>
+                            </div>
+
+                            <div className="flex p-4 font-mono text-[12px] leading-relaxed text-slate-800 overflow-x-auto min-h-[220px]">
+                              {/* Line numbers */}
+                              <div className="select-none pr-4 text-right text-purple-300 font-mono text-[12px] border-r border-purple-100/70 leading-relaxed">
+                                {item.sql.split('\n').map((_, i) => (
+                                  <div key={i}>{i + 1}</div>
                                 ))}
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 text-slate-800">
-                              {item.rows.map((row, rIdx) => (
-                                <tr key={rIdx} className="hover:bg-slate-50/60 transition-colors">
-                                  {row.map((cell, cIdx) => (
-                                    <td key={cIdx} className="px-4 py-2.5 font-medium">{cell}</td>
-                                  ))}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
+                              </div>
+                              {/* SQL Statement */}
+                              <pre className="pl-4 m-0 overflow-x-auto font-mono text-[12.5px] leading-relaxed text-purple-950 whitespace-pre">
+                                <code>{item.sql}</code>
+                              </pre>
+                            </div>
+
+                            <div className="flex items-center justify-between border-t border-purple-100 bg-purple-50/30 px-4 py-2.5 text-[12px] text-slate-500">
+                              <span>Ready to run in PostgreSQL, MySQL, or SQLite</span>
+                              <button
+                                type="button"
+                                onClick={() => toggleViewMode(item.id)}
+                                className="text-purple-700 hover:text-purple-900 font-semibold cursor-pointer hover:underline flex items-center gap-1"
+                              >
+                                <Table2 size={13} />
+                                <span>Switch back to result table →</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                       </div>
                     </div>
