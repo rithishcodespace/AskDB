@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   ArrowLeft, 
   ArrowRight, 
@@ -6,10 +6,15 @@ import {
   Mail, 
   Lock, 
   Eye, 
-  EyeOff 
+  EyeOff,
+  AlertCircle,
+  Loader2
 } from 'lucide-react';
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
+
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '724191775115-ucph7ka0m8tgnnrm1r2r5gbob92qv5su.apps.googleusercontent.com';
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 // Brand Logo - Stylized C-ring with center dot matching landing page
 const AskDBIcon = ({ size = 28 }) => (
@@ -67,17 +72,152 @@ const SQLiteIcon = ({ size = 28 }) => (
 export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthSuccess }) {
   const [mode, setMode] = useState(initialMode); // 'signup' or 'login'
   const [showPassword, setShowPassword] = useState(false);
+  const [loadingGoogle, setLoadingGoogle] = useState(false);
+  const [authError, setAuthError] = useState(null);
+
   const [formData, setFormData] = useState({
     name: '',
     email: '',
     password: ''
   });
 
+  // Check URL query parameters for errors returned from Google redirect
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (hash.includes('error=')) {
+      const params = new URLSearchParams(hash.substring(hash.indexOf('?')));
+      const err = params.get('error');
+      if (err) setAuthError(decodeURIComponent(err));
+    }
+  }, []);
+
+  // Listen for postMessage from Google OAuth popup window
+  useEffect(() => {
+    const handleAuthMessage = (event) => {
+      if (event.data && event.data.type === 'GOOGLE_AUTH_SUCCESS') {
+        const user = event.data.user;
+        if (user && onAuthSuccess) {
+          localStorage.setItem('askdb_user', JSON.stringify(user));
+          setLoadingGoogle(false);
+          onAuthSuccess(user);
+        }
+      }
+    };
+
+    window.addEventListener('message', handleAuthMessage);
+    return () => window.removeEventListener('message', handleAuthMessage);
+  }, [onAuthSuccess]);
+
+  // Verify token directly with the Express backend
+  const verifyTokenWithBackend = async (payload) => {
+    try {
+      setLoadingGoogle(true);
+      setAuthError(null);
+
+      const response = await fetch(`${API_URL}/api/auth/google`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Google authentication failed');
+      }
+
+      if (onAuthSuccess) {
+        localStorage.setItem('askdb_user', JSON.stringify(data.user));
+        onAuthSuccess(data.user);
+      }
+    } catch (err) {
+      console.error('Backend Google Auth Error:', err);
+      setAuthError(err.message || 'Failed to authenticate with Google. Please try again.');
+    } finally {
+      setLoadingGoogle(false);
+    }
+  };
+
+  // Primary Google Login Handler: Opens OAuth popup or uses GIS
+  const handleGoogleSignIn = () => {
+    setAuthError(null);
+    setLoadingGoogle(true);
+
+    // 1. Try Google Identity Services Token Client if available in window
+    if (window.google?.accounts?.oauth2) {
+      try {
+        const tokenClient = window.google.accounts.oauth2.initTokenClient({
+          client_id: GOOGLE_CLIENT_ID,
+          scope: 'email profile openid',
+          callback: async (tokenResponse) => {
+            if (tokenResponse?.access_token) {
+              await verifyTokenWithBackend({ accessToken: tokenResponse.access_token });
+            } else {
+              setLoadingGoogle(false);
+            }
+          },
+          error_callback: (err) => {
+            console.warn('GIS TokenClient returned error, launching standard OAuth popup:', err);
+            launchOAuthPopup();
+          }
+        });
+        tokenClient.requestAccessToken({ prompt: 'select_account' });
+        return;
+      } catch (err) {
+        console.warn('GIS init failed, launching standard OAuth popup:', err);
+      }
+    }
+
+    // 2. Launch standard OAuth Popup via backend
+    launchOAuthPopup();
+  };
+
+  const launchOAuthPopup = () => {
+    const width = 500;
+    const height = 620;
+    const left = window.screenX + (window.outerWidth - width) / 2;
+    const top = window.screenY + (window.outerHeight - height) / 2;
+    
+    const popupUrl = `${API_URL}/api/auth/google`;
+    const popup = window.open(
+      popupUrl,
+      'askdb_google_auth',
+      `width=${width},height=${height},left=${left},top=${top},status=no,menubar=no`
+    );
+
+    if (!popup || popup.closed || typeof popup.closed === 'undefined') {
+      // Browser popup blocker prevented popup, fallback to full-page redirect
+      window.location.href = popupUrl;
+      return;
+    }
+
+    // Monitor popup window
+    const checkTimer = setInterval(() => {
+      try {
+        if (!popup || popup.closed) {
+          clearInterval(checkTimer);
+          setLoadingGoogle(false);
+          const saved = localStorage.getItem('askdb_user');
+          if (saved) {
+            const userObj = JSON.parse(saved);
+            if (onAuthSuccess) onAuthSuccess(userObj);
+          }
+        }
+      } catch (e) {
+        // Cross-origin restriction while on Google page
+      }
+    }, 600);
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
-    console.log(`Submitting ${mode} form:`, formData);
     if (onAuthSuccess) {
-      onAuthSuccess();
+      onAuthSuccess({
+        name: formData.name || 'User',
+        email: formData.email || 'user@askdb.ai'
+      });
     }
   };
 
@@ -125,9 +265,24 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
             </p>
           </div>
 
+          {/* Error Message Alert */}
+          {authError && (
+            <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/90 p-3 text-[12.5px] text-rose-700 animate-in fade-in duration-200">
+              <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-600" />
+              <div className="flex-1 leading-snug">
+                <span>{authError}</span>
+              </div>
+              <button 
+                onClick={() => setAuthError(null)}
+                className="text-rose-500 hover:text-rose-700 font-bold ml-1 text-[13px] cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {/* Form */}
           <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
-            
             {/* Full Name (Sign up only) */}
             {isSignup && (
               <div>
@@ -138,7 +293,6 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
                   <User size={16} className="absolute left-3.5 text-slate-400 pointer-events-none" />
                   <input
                     type="text"
-                    required={isSignup}
                     placeholder="Alex Morgan"
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
@@ -157,7 +311,6 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
                 <Mail size={16} className="absolute left-3.5 text-slate-400 pointer-events-none" />
                 <input
                   type="email"
-                  required
                   placeholder="you@example.com"
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -182,7 +335,6 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
                 <Lock size={16} className="absolute left-3.5 text-slate-400 pointer-events-none" />
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  required
                   placeholder="Enter your password"
                   value={formData.password}
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
@@ -221,11 +373,16 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
             {/* Continue with Google */}
             <button
               type="button"
-              onClick={onAuthSuccess}
-              className="h-10 w-full rounded-xl border border-slate-200 bg-white font-semibold text-[13px] text-slate-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:bg-slate-50 hover:border-slate-300 transition-all cursor-pointer flex items-center justify-center gap-2.5 active:bg-slate-100"
+              disabled={loadingGoogle}
+              onClick={handleGoogleSignIn}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-white font-semibold text-[13px] text-slate-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:bg-slate-50 hover:border-slate-300 transition-all cursor-pointer flex items-center justify-center gap-2.5 active:bg-slate-100 disabled:opacity-60"
             >
-              <GoogleIcon />
-              <span>Continue with Google</span>
+              {loadingGoogle ? (
+                <Loader2 size={16} className="animate-spin text-indigo-600" />
+              ) : (
+                <GoogleIcon />
+              )}
+              <span>{loadingGoogle ? 'Connecting to Google...' : 'Continue with Google'}</span>
             </button>
 
             {/* Toggle Mode Link */}
@@ -273,7 +430,7 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
             </p>
           </div>
 
-          {/* Visual Showcase Stage (Enlarged 520px x 380px) */}
+          {/* Visual Showcase Stage */}
           <div className="relative w-full max-w-[520px] h-[370px] flex items-center justify-center">
             
             {/* Ground Ambient Reflection Shadow */}
@@ -312,7 +469,7 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
               <SQLiteIcon size={30} />
             </div>
 
-            {/* Centerpiece: Open Laptop (Significantly Enlarged) */}
+            {/* Centerpiece: Open Laptop */}
             <div className="relative z-10 w-[335px] sm:w-[355px] flex flex-col items-center ml-12">
               
               {/* Laptop Screen Outer Bezel */}
@@ -370,11 +527,10 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
               </div>
             </div>
 
-            {/* 3D Database Cylinder Stack (Enlarged, Bottom-Left overlapping laptop base) */}
+            {/* 3D Database Cylinder Stack */}
             <div className="absolute bottom-[20px] left-[16px] z-20 pointer-events-none drop-shadow-[0_16px_24px_rgba(109,40,217,0.32)]">
               <svg width="94" height="114" viewBox="0 0 94 114" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <defs>
-                  {/* Cylinder Body Gradient */}
                   <linearGradient id="cylBodyGradBig" x1="0%" y1="0%" x2="100%" y2="0%">
                     <stop offset="0%" stopColor="#8b5cf6" />
                     <stop offset="35%" stopColor="#a78bfa" />
@@ -382,14 +538,12 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
                     <stop offset="100%" stopColor="#7c3aed" />
                   </linearGradient>
 
-                  {/* Cylinder Top Cap Gradient */}
                   <linearGradient id="cylCapGradBig" x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" stopColor="#f3e8ff" />
                     <stop offset="50%" stopColor="#e9d5ff" />
                     <stop offset="100%" stopColor="#c084fc" />
                   </linearGradient>
 
-                  {/* Rim Highlight Glow */}
                   <linearGradient id="rimGlowBig" x1="0%" y1="0%" x2="100%" y2="0%">
                     <stop offset="0%" stopColor="rgba(255,255,255,0.85)" />
                     <stop offset="50%" stopColor="rgba(255,255,255,0.45)" />
@@ -397,17 +551,14 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
                   </linearGradient>
                 </defs>
 
-                {/* --- Tier 1 (Bottom Tier) --- */}
                 <path d="M 5 66 L 5 89 C 5 102, 89 102, 89 89 L 89 66 Z" fill="url(#cylBodyGradBig)" />
                 <ellipse cx="47" cy="89" rx="42" ry="12.5" fill="url(#cylBodyGradBig)" />
                 <ellipse cx="47" cy="66" rx="42" ry="12" fill="#a78bfa" stroke="url(#rimGlowBig)" strokeWidth="1.3" />
 
-                {/* --- Tier 2 (Middle Tier) --- */}
                 <path d="M 5 40 L 5 63 C 5 76, 89 76, 89 63 L 89 40 Z" fill="url(#cylBodyGradBig)" />
                 <ellipse cx="47" cy="63" rx="42" ry="12" fill="url(#cylBodyGradBig)" />
                 <ellipse cx="47" cy="40" rx="42" ry="12" fill="#a78bfa" stroke="url(#rimGlowBig)" strokeWidth="1.3" />
 
-                {/* --- Tier 3 (Top Tier) --- */}
                 <path d="M 5 15 L 5 37 C 5 50, 89 50, 89 37 L 89 15 Z" fill="url(#cylBodyGradBig)" />
                 <ellipse cx="47" cy="37" rx="42" ry="12" fill="url(#cylBodyGradBig)" />
                 <ellipse cx="47" cy="15" rx="42" ry="12" fill="url(#cylCapGradBig)" stroke="url(#rimGlowBig)" strokeWidth="1.5" />

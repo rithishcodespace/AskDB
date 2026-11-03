@@ -4,7 +4,8 @@ const app = express();
 const createError = require("http-errors");
 const morgan = require("morgan");
 const cors = require("cors");
-const cookieParser = require("cookie-parser")
+const cookieParser = require("cookie-parser");
+const authRoutes = require("./routes/authRoutes");
 const {pool, connectDb} = require("../src/configs/database");
 const PORT = process.env.PORT || 3000;
 
@@ -30,9 +31,11 @@ app.get("/health", (req,res, next) => {
     catch(error){
         next(error);
     }
-})
+});
 
-// error handler
+// Auth Routes (Google Login)
+app.use("/api/auth", authRoutes);
+
 // error handler
 app.use((error, req, res, next) => {
     console.error('Error:', error);
@@ -48,7 +51,7 @@ app.use((error, req, res, next) => {
 connectDb()
     .then(() => {
         app.listen(PORT, () => {
-            console.log(`server is running on http://${process.env.host}:${PORT}}`);
+            console.log(`server is running on http://${process.env.HOST}:${PORT}`);
         })
     })
     .catch((error) => {

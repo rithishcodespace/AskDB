@@ -120,6 +120,15 @@ const SQLiteIcon = ({ size = 20 }) => (
 );
 
 export default function App() {
+  const [user, setUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem('askdb_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
   const [currentPage, setCurrentPage] = useState(() => {
     const hash = window.location.hash;
     if (hash.startsWith('#workspace')) return 'workspace';
@@ -134,6 +143,24 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('Chat');
 
   useEffect(() => {
+    // Check if redirected with google_user or error in URL search/hash
+    const fullUrl = window.location.href;
+    if (fullUrl.includes('google_user=')) {
+      try {
+        const urlObj = new URL(fullUrl);
+        const searchParams = new URLSearchParams(urlObj.search || urlObj.hash.substring(urlObj.hash.indexOf('?')));
+        const googleUserStr = searchParams.get('google_user');
+        if (googleUserStr) {
+          const parsedUser = JSON.parse(decodeURIComponent(googleUserStr));
+          handleAuthSuccess(parsedUser);
+          window.history.replaceState(null, '', window.location.pathname + '#workspace');
+          return;
+        }
+      } catch (err) {
+        console.error('Error parsing google_user from URL:', err);
+      }
+    }
+
     const handleHashChange = () => {
       const hash = window.location.hash;
       if (hash.startsWith('#workspace')) {
@@ -163,6 +190,22 @@ export default function App() {
     window.location.hash = '#workspace';
   };
 
+  const handleAuthSuccess = (userData) => {
+    if (userData) {
+      setUser(userData);
+      localStorage.setItem('askdb_user', JSON.stringify(userData));
+    }
+    setCurrentPage('workspace');
+    window.location.hash = '#workspace';
+  };
+
+  const handleLogout = () => {
+    setUser(null);
+    localStorage.removeItem('askdb_user');
+    setCurrentPage('landing');
+    window.history.pushState(null, '', window.location.pathname);
+  };
+
   const navigateToHome = () => {
     setCurrentPage('landing');
     window.history.pushState(null, '', window.location.pathname);
@@ -181,7 +224,7 @@ LIMIT 1;`;
   };
 
   if (currentPage === 'workspace') {
-    return <WorkspacePage onLogout={navigateToHome} />;
+    return <WorkspacePage user={user} onLogout={handleLogout} />;
   }
 
   if (currentPage === 'auth') {
@@ -189,7 +232,7 @@ LIMIT 1;`;
       <AuthPage 
         initialMode={authMode} 
         onBackToHome={navigateToHome} 
-        onAuthSuccess={navigateToWorkspace} 
+        onAuthSuccess={handleAuthSuccess} 
       />
     );
   }

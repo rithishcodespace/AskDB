@@ -95,7 +95,16 @@ const DbDiscsIcon = ({ size = 18 }) => (
   </svg>
 );
 
-export default function WorkspacePage({ onLogout }) {
+export default function WorkspacePage({ user, onLogout }) {
+  const displayName = user?.name || "Rithish S";
+  const displayEmail = user?.email || "rithish@askdb.ai";
+  const displayPicture = user?.picture || null;
+  const userInitials = (() => {
+    if (!displayName) return "RS";
+    const parts = displayName.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  })();
   // Navigation & Layout states - with URL hash support for direct testing & bookmarking
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     return !window.location.hash.includes('sidebar=collapsed');
@@ -964,21 +973,25 @@ export default function WorkspacePage({ onLogout }) {
             onClick={() => setUserMenuOpen(!userMenuOpen)}
             className="w-full flex items-center justify-between p-2 rounded-2xl border border-slate-200/80 hover:border-slate-300 hover:bg-slate-50/70 transition-all cursor-pointer group"
           >
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               {/* Profile Avatar matching screenshot */}
-              <div className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[#e8f5e9] text-emerald-800 font-bold text-[11px] border border-emerald-200 shadow-2xs overflow-hidden">
-                <span className="text-emerald-700">
-                  RS
-                </span>
+              <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#e8f5e9] text-emerald-800 font-bold text-[11px] border border-emerald-200 shadow-2xs overflow-hidden">
+                {displayPicture ? (
+                  <img src={displayPicture} alt={displayName} className="h-full w-full object-cover" />
+                ) : (
+                  <span className="text-emerald-700">
+                    {userInitials}
+                  </span>
+                )}
                 <span className="absolute bottom-0 right-0 h-2 w-2 rounded-full bg-emerald-500 ring-1 ring-white" />
               </div>
-              <span className="text-[13.5px] font-bold text-slate-800 tracking-tight">
-                Rithish S
+              <span className="text-[13.5px] font-bold text-slate-800 tracking-tight truncate max-w-[130px]">
+                {displayName}
               </span>
             </div>
             <ChevronDown 
               size={14} 
-              className={`text-slate-400 transition-transform duration-200 ${userMenuOpen ? 'rotate-180 text-slate-700' : ''}`} 
+              className={`text-slate-400 transition-transform duration-200 shrink-0 ${userMenuOpen ? 'rotate-180 text-slate-700' : ''}`} 
             />
           </button>
 
@@ -986,8 +999,8 @@ export default function WorkspacePage({ onLogout }) {
           {userMenuOpen && (
             <div className="absolute bottom-[72px] left-3.5 right-3.5 z-50 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_16px_36px_-6px_rgba(15,23,42,0.14)] animate-in fade-in slide-in-from-bottom-2 duration-150">
               <div className="px-3 py-2 border-b border-slate-100">
-                <p className="text-[13px] font-bold text-slate-900 leading-tight">Rithish S</p>
-                <p className="text-[11.5px] text-slate-500 truncate mt-0.5">rithish@askdb.ai</p>
+                <p className="text-[13px] font-bold text-slate-900 leading-tight truncate">{displayName}</p>
+                <p className="text-[11.5px] text-slate-500 truncate mt-0.5">{displayEmail}</p>
               </div>
 
               <div className="py-1">
