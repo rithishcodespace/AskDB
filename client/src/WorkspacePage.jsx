@@ -615,6 +615,197 @@ export default function WorkspacePage({ onLogout }) {
     }));
   };
 
+  // Query History State with pagination and result inspection
+  const [historyList, setHistoryList] = useState([
+    {
+      id: 'hist-1',
+      prompt: 'Top 5 customers by revenue',
+      sql: 'SELECT company, country, SUM(total_amount) AS revenue, COUNT(o.id) AS orders_count\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nGROUP BY company, country\nORDER BY revenue DESC\nLIMIT 5;',
+      time: '12m ago',
+      latency: '14ms',
+      status: 'Success',
+      columns: ['company', 'country', 'revenue', 'orders_count'],
+      rows: [
+        ['Acme Corp', 'United States', '$482,900', '142'],
+        ['Globex Inc', 'Germany', '$340,120', '98'],
+        ['Soylent Corp', 'United Kingdom', '$289,450', '85'],
+        ['Initech Ltd', 'Canada', '$245,600', '74'],
+        ['Umbrella Corp', 'Japan', '$210,300', '63']
+      ]
+    },
+    {
+      id: 'hist-2',
+      prompt: 'Which department has the highest average salary?',
+      sql: 'SELECT department, AVG(salary) AS avg_sal, COUNT(*) AS employees\nFROM employees\nGROUP BY department\nORDER BY avg_sal DESC\nLIMIT 1;',
+      time: '45m ago',
+      latency: '18ms',
+      status: 'Success',
+      columns: ['department', 'avg_sal', 'employees'],
+      rows: [
+        ['Engineering', '$128,450', '52']
+      ]
+    },
+    {
+      id: 'hist-3',
+      prompt: 'Count total employees by department',
+      sql: 'SELECT department, COUNT(*) AS employee_count, ROUND(AVG(years_experience), 1) AS avg_exp\nFROM employees\nGROUP BY department\nORDER BY employee_count DESC;',
+      time: '2h ago',
+      latency: '12ms',
+      status: 'Success',
+      columns: ['department', 'employee_count', 'avg_exp'],
+      rows: [
+        ['Engineering', '52', '4.8 yrs'],
+        ['Sales', '38', '3.5 yrs'],
+        ['Customer Support', '28', '2.4 yrs'],
+        ['Product Management', '24', '5.2 yrs'],
+        ['Marketing', '19', '3.1 yrs']
+      ]
+    },
+    {
+      id: 'hist-4',
+      prompt: 'Show all sales from South region in 2026',
+      sql: "SELECT id, employee_id, amount, region, created_at\nFROM sales\nWHERE region = 'South' AND created_at >= '2026-01-01'\nORDER BY created_at DESC\nLIMIT 5;",
+      time: '3h ago',
+      latency: '22ms',
+      status: 'Success',
+      columns: ['id', 'employee_id', 'amount', 'region', 'created_at'],
+      rows: [
+        ['SL-9021', 'EMP-104', '$14,250.00', 'South', '2026-03-28'],
+        ['SL-9018', 'EMP-112', '$8,900.00', 'South', '2026-03-24'],
+        ['SL-8994', 'EMP-104', '$12,400.00', 'South', '2026-03-19'],
+        ['SL-8951', 'EMP-128', '$6,750.00', 'South', '2026-03-12'],
+        ['SL-8910', 'EMP-112', '$19,800.00', 'South', '2026-03-05']
+      ]
+    },
+    {
+      id: 'hist-5',
+      prompt: 'Count total active customer accounts',
+      sql: "SELECT status, COUNT(*) AS total_accounts, SUM(annual_contract_value) AS total_acv\nFROM customers\nWHERE status = 'active'\nGROUP BY status;",
+      time: '5h ago',
+      latency: '8ms',
+      status: 'Success',
+      columns: ['status', 'total_accounts', 'total_acv'],
+      rows: [
+        ['Active', '6,800', '$14,850,000']
+      ]
+    },
+    {
+      id: 'hist-6',
+      prompt: 'Find top 3 highest paid employees in Engineering',
+      sql: "SELECT name, department, salary, hire_date\nFROM employees\nWHERE department = 'Engineering'\nORDER BY salary DESC\nLIMIT 3;",
+      time: '6h ago',
+      latency: '15ms',
+      status: 'Success',
+      columns: ['name', 'department', 'salary', 'hire_date'],
+      rows: [
+        ['Sarah Chen', 'Engineering', '$175,000', '2022-04-15'],
+        ['David Kumar', 'Engineering', '$162,000', '2023-01-10'],
+        ['Elena Rostova', 'Engineering', '$158,500', '2021-09-01']
+      ]
+    },
+    {
+      id: 'hist-7',
+      prompt: 'List customers in United Kingdom with orders > $10,000',
+      sql: "SELECT c.company, c.country, SUM(o.total_amount) AS total_spent\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nWHERE c.country = 'United Kingdom'\nGROUP BY c.company, c.country\nHAVING SUM(o.total_amount) > 10000\nORDER BY total_spent DESC;",
+      time: '8h ago',
+      latency: '26ms',
+      status: 'Success',
+      columns: ['company', 'country', 'total_spent'],
+      rows: [
+        ['Soylent Corp', 'United Kingdom', '$289,450'],
+        ['Massive Dynamic', 'United Kingdom', '$135,400'],
+        ['BioTech UK', 'United Kingdom', '$42,300']
+      ]
+    },
+    {
+      id: 'hist-8',
+      prompt: 'Average department budget by headcount ratio',
+      sql: "SELECT department_name, budget, COUNT(e.id) AS headcount, ROUND(budget / COUNT(e.id), 2) AS budget_per_employee\nFROM departments d\nLEFT JOIN employees e ON d.department_name = e.department\nGROUP BY department_name, budget\nORDER BY budget_per_employee DESC;",
+      time: '12h ago',
+      latency: '31ms',
+      status: 'Success',
+      columns: ['department_name', 'budget', 'headcount', 'budget_per_employee'],
+      rows: [
+        ['Product & Design', '$2,840,000', '24', '$118,333.33'],
+        ['Engineering', '$6,680,000', '52', '$128,461.54'],
+        ['Sales', '$4,020,000', '38', '$105,789.47'],
+        ['Marketing', '$1,790,000', '19', '$94,210.53']
+      ]
+    },
+    {
+      id: 'hist-9',
+      prompt: 'Quarterly revenue comparison for 2025 vs 2026',
+      sql: "SELECT quarter, SUM(CASE WHEN year = 2025 THEN amount ELSE 0 END) AS rev_2025, SUM(CASE WHEN year = 2026 THEN amount ELSE 0 END) AS rev_2026\nFROM quarterly_sales\nGROUP BY quarter\nORDER BY quarter ASC;",
+      time: '1d ago',
+      latency: '19ms',
+      status: 'Success',
+      columns: ['quarter', 'rev_2025', 'rev_2026'],
+      rows: [
+        ['Q1', '$1,240,000', '$1,480,000'],
+        ['Q2', '$1,390,000', '$1,620,000'],
+        ['Q3', '$1,510,000', '$1,850,000'],
+        ['Q4', '$1,780,000', '$2,100,000']
+      ]
+    },
+    {
+      id: 'hist-10',
+      prompt: 'Count of pending support tickets by priority',
+      sql: "SELECT priority, COUNT(*) AS ticket_count, AVG(resolution_time_hrs) AS avg_hours\nFROM support_tickets\nWHERE status = 'pending'\nGROUP BY priority\nORDER BY ticket_count DESC;",
+      time: '1d ago',
+      latency: '11ms',
+      status: 'Success',
+      columns: ['priority', 'ticket_count', 'avg_hours'],
+      rows: [
+        ['High', '14', '3.2 hrs'],
+        ['Medium', '38', '12.4 hrs'],
+        ['Low', '65', '28.1 hrs']
+      ]
+    },
+    {
+      id: 'hist-11',
+      prompt: 'Top sales representative by closed deal volume',
+      sql: "SELECT e.name, COUNT(s.id) AS deals_closed, SUM(s.amount) AS total_volume\nFROM sales s\nJOIN employees e ON s.employee_id = e.id\nGROUP BY e.name\nORDER BY total_volume DESC\nLIMIT 1;",
+      time: '2d ago',
+      latency: '17ms',
+      status: 'Success',
+      columns: ['name', 'deals_closed', 'total_volume'],
+      rows: [
+        ['Marcus Brody', '42 deals', '$684,200']
+      ]
+    },
+    {
+      id: 'hist-12',
+      prompt: 'Monthly active database connections audit',
+      sql: "SELECT connection_type, max_pool_size, current_active, last_checked\nFROM connection_pool_stats\nORDER BY current_active DESC;",
+      time: '3d ago',
+      latency: '9ms',
+      status: 'Success',
+      columns: ['connection_type', 'max_pool_size', 'current_active', 'last_checked'],
+      rows: [
+        ['PostgreSQL Primary', '50', '28', '2026-03-31 10:00:00'],
+        ['MySQL Replica', '30', '14', '2026-03-31 10:00:00'],
+        ['SQLite Local', '1', '1', '2026-03-31 10:00:00']
+      ]
+    }
+  ]);
+
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState(4);
+  const [historySearchQuery, setHistorySearchQuery] = useState('');
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState(() => {
+    if (window.location.hash.includes('history=expanded') || window.location.hash.includes('expanded=true')) {
+      return { 'hist-1': true };
+    }
+    return {};
+  });
+
+  const toggleHistoryItem = (id) => {
+    setExpandedHistoryIds(prev => ({
+      ...prev,
+      [id]: !prev[id]
+    }));
+  };
+
   // Tab configurations
   const navItems = [
     { id: 'chat', label: 'Chat', icon: MessageSquare, hasBadge: false },
@@ -758,6 +949,19 @@ export default function WorkspacePage({ onLogout }) {
     };
 
     setChatHistory(prev => [...prev, newQuery]);
+    setHistoryList(prev => [
+      {
+        id: `hist-${Date.now()}`,
+        prompt: text,
+        sql,
+        time: 'Just now',
+        latency: '14ms',
+        status: 'Success',
+        columns: cols,
+        rows
+      },
+      ...prev
+    ]);
     setInputQuestion('');
   };
 
@@ -2056,59 +2260,279 @@ export default function WorkspacePage({ onLogout }) {
           {/* -------------------------------------------------------- */}
           {/* VIEW D: QUERY HISTORY                                    */}
           {/* -------------------------------------------------------- */}
-          {activeTab === 'history' && (
-            <div className="mx-auto max-w-[850px] space-y-6">
-              <div>
-                <h2 className="text-[24px] font-extrabold tracking-tight text-slate-900">
-                  Query History
-                </h2>
-                <p className="text-[14px] text-slate-500 mt-1">
-                  Audit log of all queries executed through natural language translation.
-                </p>
-              </div>
+          {activeTab === 'history' && (() => {
+            const filteredHistory = historyList.filter(item =>
+              item.prompt.toLowerCase().includes(historySearchQuery.toLowerCase()) ||
+              item.sql.toLowerCase().includes(historySearchQuery.toLowerCase())
+            );
+            const totalHistoryPages = Math.ceil(filteredHistory.length / historyPageSize) || 1;
+            const currentHistoryPage = Math.min(historyPage, totalHistoryPages);
+            const startIdx = (currentHistoryPage - 1) * historyPageSize;
+            const endIdx = Math.min(startIdx + historyPageSize, filteredHistory.length);
+            const paginatedHistory = filteredHistory.slice(startIdx, endIdx);
 
-              <div className="space-y-3">
-                {[
-                  {
-                    prompt: 'Which department has the highest average salary?',
-                    sql: 'SELECT department, AVG(salary) AS avg_sal FROM employees GROUP BY department ORDER BY avg_sal DESC LIMIT 1;',
-                    time: '12m ago',
-                    latency: '14ms',
-                    status: 'Success'
-                  },
-                  {
-                    prompt: 'Show all sales from South region in 2026',
-                    sql: "SELECT * FROM sales WHERE region = 'South' AND created_at >= '2026-01-01';",
-                    time: '1h ago',
-                    latency: '22ms',
-                    status: 'Success'
-                  },
-                  {
-                    prompt: 'Count total active customer accounts',
-                    sql: "SELECT COUNT(*) AS total_active FROM customers WHERE status = 'active';",
-                    time: '3h ago',
-                    latency: '8ms',
-                    status: 'Success'
-                  }
-                ].map((item, idx) => (
-                  <div key={idx} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[13.5px] font-bold text-slate-900">"{item.prompt}"</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                          {item.status} ({item.latency})
-                        </span>
-                        <span className="text-[11px] text-slate-400">{item.time}</span>
-                      </div>
-                    </div>
-                    <pre className="font-mono text-[11.5px] bg-[#f8f7ff] text-purple-900 p-2.5 rounded-xl border border-purple-100/70 overflow-x-auto m-0">
-                      <code>{item.sql}</code>
-                    </pre>
+            return (
+              <div className="mx-auto max-w-[920px] space-y-6">
+                
+                {/* Header with Title & Search Input */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-[24px] font-extrabold tracking-tight text-slate-900">
+                      Query History
+                    </h2>
+                    <p className="text-[14px] text-slate-500 mt-1">
+                      Audit log of all translated queries. Click any query to view its result table.
+                    </p>
                   </div>
-                ))}
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    {/* Per-page size selector */}
+                    <div className="flex items-center gap-1.5 text-[12px] text-slate-500">
+                      <span>Show</span>
+                      <select
+                        value={historyPageSize}
+                        onChange={(e) => {
+                          setHistoryPageSize(Number(e.target.value));
+                          setHistoryPage(1);
+                        }}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[12px] font-semibold text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-none cursor-pointer"
+                      >
+                        <option value={3}>3 / page</option>
+                        <option value={4}>4 / page</option>
+                        <option value={6}>6 / page</option>
+                        <option value={10}>10 / page</option>
+                      </select>
+                    </div>
+
+                    {/* Search filter input */}
+                    <div className="relative w-full sm:w-64">
+                      <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={historySearchQuery}
+                        onChange={(e) => {
+                          setHistorySearchQuery(e.target.value);
+                          setHistoryPage(1);
+                        }}
+                        placeholder="Search query history..."
+                        className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-9 pr-8 text-[12.5px] text-slate-800 placeholder-slate-400 shadow-2xs focus:border-indigo-500 focus:outline-none transition-colors"
+                      />
+                      {historySearchQuery && (
+                        <button
+                          onClick={() => {
+                            setHistorySearchQuery('');
+                            setHistoryPage(1);
+                          }}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                          title="Clear filter"
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Query History Items List */}
+                <div className="space-y-3.5">
+                  {paginatedHistory.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 p-12 text-center bg-slate-50/40">
+                      <p className="text-[14px] font-semibold text-slate-600">No queries found matching "{historySearchQuery}"</p>
+                      <button
+                        onClick={() => setHistorySearchQuery('')}
+                        className="mt-2 text-[13px] font-bold text-purple-600 hover:underline cursor-pointer"
+                      >
+                        Clear search filter
+                      </button>
+                    </div>
+                  ) : (
+                    paginatedHistory.map((item) => {
+                      const isExpanded = !!expandedHistoryIds[item.id];
+
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => toggleHistoryItem(item.id)}
+                          className={`rounded-2xl border transition-all cursor-pointer ${
+                            isExpanded
+                              ? 'border-purple-300 bg-white shadow-md ring-2 ring-purple-100/90 p-5'
+                              : 'border-slate-200/90 bg-white p-4 hover:border-purple-200 hover:bg-slate-50/40 hover:shadow-2xs'
+                          }`}
+                        >
+                          {/* Query Prompt & Status Header */}
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-2.5">
+                              <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                                isExpanded ? 'bg-purple-600 text-white shadow-2xs' : 'bg-purple-100 text-purple-700'
+                              }`}>
+                                <DbDiscsIcon size={13} />
+                              </span>
+                              <div>
+                                <h4 className="text-[14px] font-bold text-slate-900 leading-snug">
+                                  "{item.prompt}"
+                                </h4>
+                                <div className="flex items-center gap-2 mt-1">
+                                  <span className="text-[11px] font-semibold text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+                                    {item.status} ({item.latency})
+                                  </span>
+                                  <span className="text-[11px] text-slate-400 font-medium">{item.time}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <span className={`text-[11.5px] font-semibold px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1.5 select-none ${
+                                isExpanded
+                                  ? 'bg-purple-100 text-purple-800'
+                                  : 'bg-slate-100 text-slate-600 group-hover:bg-purple-50 group-hover:text-purple-700'
+                              }`}>
+                                <Table2 size={13} />
+                                <span>{isExpanded ? 'Hide Result' : 'View Result'}</span>
+                                <ChevronDown
+                                  size={13}
+                                  className={`transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`}
+                                />
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* SQL Code Block */}
+                          <div className="mt-3 relative" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-purple-100/60">
+                              <span className="font-mono text-[10.5px] font-bold text-purple-700 flex items-center gap-1">
+                                <span>&lt;/&gt;</span>
+                                <span>SQL Query</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(item.id, item.sql)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-purple-700 px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-50 transition-colors cursor-pointer shadow-2xs"
+                                title="Copy SQL"
+                              >
+                                {copiedId === item.id ? (
+                                  <>
+                                    <CheckCheck size={11} className="text-emerald-500" />
+                                    <span className="text-emerald-600">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={11} />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <pre className="font-mono text-[11.5px] bg-[#fbfaff] text-purple-950 p-2.5 rounded-xl border border-purple-100/70 overflow-x-auto m-0 leading-relaxed whitespace-pre-wrap">
+                              <code>{item.sql}</code>
+                            </pre>
+                          </div>
+
+                          {/* REVEALED ON CLICK: Query Result Table */}
+                          {isExpanded && (
+                            <div className="mt-4 pt-3 border-t border-slate-100 animate-fadeIn" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center justify-between mb-2.5">
+                                <div className="flex items-center gap-2">
+                                  <Table2 size={14} className="text-purple-600" />
+                                  <span className="text-[12.5px] font-bold text-slate-800">Query Result Table</span>
+                                  <span className="rounded-full bg-purple-100 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-purple-700">
+                                    {item.rows.length} {item.rows.length === 1 ? 'row' : 'rows'} returned
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInputQuestion(item.prompt);
+                                    setActiveTab('chat');
+                                  }}
+                                  className="text-[11.5px] font-bold text-purple-700 hover:text-purple-900 hover:underline flex items-center gap-1 cursor-pointer"
+                                  title="Run this prompt in Chat"
+                                >
+                                  <span>Run in Chat</span>
+                                  <ChevronRight size={12} />
+                                </button>
+                              </div>
+
+                              {/* Result Table */}
+                              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
+                                <table className="w-full text-left text-[12.5px]">
+                                  <thead className="border-b border-slate-100 bg-[#f8fafc] text-[11.5px] font-bold text-slate-700">
+                                    <tr>
+                                      {item.columns.map((col, cIdx) => (
+                                        <th key={cIdx} className="px-3.5 py-2.5 capitalize">{col.replace(/_/g, ' ')}</th>
+                                      ))}
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 text-slate-800">
+                                    {item.rows.map((row, rIdx) => (
+                                      <tr key={rIdx} className="hover:bg-purple-50/40 transition-colors">
+                                        {row.map((cell, cIdx) => (
+                                          <td key={cIdx} className="px-3.5 py-2.5 font-medium">{cell}</td>
+                                        ))}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Pagination Controls */}
+                {filteredHistory.length > historyPageSize && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-4 px-1 text-[12.5px] text-slate-500">
+                    <div>
+                      Showing <span className="font-bold text-slate-700">{startIdx + 1}</span> to <span className="font-bold text-slate-700">{endIdx}</span> of <span className="font-bold text-slate-700">{filteredHistory.length}</span> queries
+                    </div>
+                    
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={currentHistoryPage <= 1}
+                        onClick={() => setHistoryPage(p => Math.max(1, p - 1))}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-2xs transition-all active:scale-95"
+                      >
+                        <ChevronLeft size={13} />
+                        <span>Previous</span>
+                      </button>
+
+                      <div className="flex items-center gap-1">
+                        {Array.from({ length: totalHistoryPages }, (_, i) => i + 1).map((pageNum) => (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setHistoryPage(pageNum)}
+                            className={`h-8 min-w-[32px] px-2 rounded-lg text-[12px] font-bold transition-all cursor-pointer ${
+                              pageNum === currentHistoryPage
+                                ? 'bg-purple-600 text-white shadow-2xs'
+                                : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {pageNum}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={currentHistoryPage >= totalHistoryPages}
+                        onClick={() => setHistoryPage(p => Math.min(totalHistoryPages, p + 1))}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-2xs transition-all active:scale-95"
+                      >
+                        <span>Next</span>
+                        <ChevronRight size={13} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
               </div>
-            </div>
-          )}
+            );
+          })()}
 
         </main>
 
