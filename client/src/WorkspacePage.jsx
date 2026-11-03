@@ -106,6 +106,11 @@ export default function WorkspacePage({ user, onLogout }) {
     if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   })();
+  const userFirstName = (() => {
+    if (!displayName) return "User";
+    return displayName.trim().split(/\s+/)[0];
+  })();
+  const workspaceHeaderTitle = `${userFirstName}'s Workspace`;
   // Navigation & Layout states - with URL hash support for direct testing & bookmarking
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     return !window.location.hash.includes('sidebar=collapsed');
@@ -1069,17 +1074,14 @@ export default function WorkspacePage({ user, onLogout }) {
               <Menu size={19} className="text-slate-800" />
             </button>
 
-            {/* Breadcrumb matching screenshot: Workspace / Chat */}
+            {/* Workspace Title: {username}'s Workspace */}
             <div className="flex items-center gap-2 text-[14px]">
               <span 
-                className="font-normal text-slate-500 hover:text-slate-700 cursor-pointer" 
+                className="font-normal text-slate-500 hover:text-slate-700 cursor-pointer transition-colors" 
                 onClick={() => setActiveTab('chat')}
+                title="Go to default workspace view"
               >
-                Workspace
-              </span>
-              <span className="text-slate-400 font-light mx-0.5">/</span>
-              <span className="font-bold text-slate-900">
-                {getTabTitle(activeTab)}
+                {workspaceHeaderTitle}
               </span>
             </div>
           </div>
