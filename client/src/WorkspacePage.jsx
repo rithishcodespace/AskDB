@@ -246,10 +246,11 @@ export default function WorkspacePage({ onLogout }) {
       branch: 'local',
       branchDefault: false,
       compute: 'Embedded',
-      computeStatus: 'IDLE',
+      computeStatus: 'READY',
       database: 'analytics.sqlite',
+      filePath: '/var/data/analytics.sqlite',
       role: 'sqlite_owner',
-      host: 'local-file.sqlite',
+      host: '/var/data/analytics.sqlite',
       port: 'File',
       password: '',
       connectionPooling: false,
@@ -262,6 +263,29 @@ export default function WorkspacePage({ onLogout }) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedConnection, setSelectedConnection] = useState(() => {
+    if (window.location.hash.includes('details=sqlite')) {
+      return {
+        id: 'conn-3',
+        name: 'analytics_local',
+        dbName: 'analytics_db',
+        type: 'SQLite',
+        branch: 'local',
+        branchDefault: false,
+        compute: 'Embedded',
+        computeStatus: 'READY',
+        database: 'analytics.sqlite',
+        filePath: '/var/data/analytics.sqlite',
+        role: 'sqlite_owner',
+        host: '/var/data/analytics.sqlite',
+        port: 'File',
+        password: '',
+        connectionPooling: false,
+        plan: 'Local Dev',
+        projects: '1 project',
+        tables: 8,
+        rows: '18,500'
+      };
+    }
     if (window.location.hash.includes('details=true')) {
       return {
         id: 'conn-1',
@@ -294,7 +318,9 @@ export default function WorkspacePage({ onLogout }) {
   const [detailsPooling, setDetailsPooling] = useState(true);
 
   // Create Connection Form State
-  const [createMode, setCreateMode] = useState('string'); // 'string' | 'manual'
+  const [createMode, setCreateMode] = useState(() => {
+    return window.location.hash.includes('mode=manual') ? 'manual' : 'string';
+  });
   const [createUri, setCreateUri] = useState('');
   const [createError, setCreateError] = useState(() => {
     if (window.location.hash.includes('reject=true')) {
@@ -302,16 +328,20 @@ export default function WorkspacePage({ onLogout }) {
     }
     return '';
   });
-  const [createManual, setCreateManual] = useState({
-    engine: 'postgresql',
-    name: '',
-    host: 'localhost',
-    port: '5432',
-    database: '',
-    username: '',
-    password: '',
-    ssl: true,
-    pooling: true
+  const [createManual, setCreateManual] = useState(() => {
+    const isSqlite = window.location.hash.includes('engine=sqlite');
+    return {
+      engine: isSqlite ? 'sqlite' : 'postgresql',
+      name: isSqlite ? 'analytics_local' : '',
+      host: 'localhost',
+      port: isSqlite ? 'File' : '5432',
+      database: isSqlite ? 'analytics.sqlite' : '',
+      filePath: '/var/data/analytics.sqlite',
+      username: '',
+      password: '',
+      ssl: true,
+      pooling: true
+    };
   });
 
   // Strict Validation: Reject any db other than PostgreSQL, MySQL, SQLite
@@ -360,7 +390,8 @@ export default function WorkspacePage({ onLogout }) {
       return `mysql://${conn.role}:${pwd}@${conn.host}:${conn.port}/${conn.database}?ssl-mode=REQUIRED`;
     }
     if (conn.type === 'SQLite') {
-      return `sqlite:///var/data/${conn.database}`;
+      const path = conn.filePath || conn.host || `/var/data/${conn.database}`;
+      return `sqlite://${path.startsWith('/') ? path : '/' + path}`;
     }
     return '';
   };
@@ -445,6 +476,47 @@ export default function WorkspacePage({ onLogout }) {
         return;
       }
 
+      if (check.type === 'SQLite') {
+        const filePath = (createManual.filePath || '').trim() || `/var/data/${createManual.database}`;
+        const newConn = {
+          id: `conn-${Date.now()}`,
+          name: createManual.name || createManual.database,
+          dbName: createManual.database,
+          type: 'SQLite',
+          branch: 'local',
+          branchDefault: false,
+          compute: 'Embedded',
+          computeStatus: 'READY',
+          database: createManual.database,
+          filePath: filePath,
+          role: 'sqlite_owner',
+          host: filePath,
+          port: 'File',
+          password: '',
+          connectionPooling: false,
+          plan: 'Local Dev',
+          projects: '1 project',
+          tables: 8,
+          rows: '12,000'
+        };
+
+        setConnections(prev => [newConn, ...prev]);
+        handleConnectConnection(newConn);
+        setCreateManual({
+          engine: 'postgresql',
+          name: '',
+          host: 'localhost',
+          port: '5432',
+          database: '',
+          filePath: '/var/data/analytics.sqlite',
+          username: '',
+          password: '',
+          ssl: true,
+          pooling: true
+        });
+        return;
+      }
+
       const newConn = {
         id: `conn-${Date.now()}`,
         name: createManual.name || createManual.database,
@@ -474,6 +546,7 @@ export default function WorkspacePage({ onLogout }) {
         host: 'localhost',
         port: '5432',
         database: '',
+        filePath: '/var/data/analytics.sqlite',
         username: '',
         password: '',
         ssl: true,
@@ -1256,7 +1329,7 @@ export default function WorkspacePage({ onLogout }) {
                       </div>
                     </div>
 
-                    {/* Second Row: Database & Role */}
+                    {/* Second Row: Database & Role (for PostgreSQL/MySQL) OR Database & File Path (for SQLite) */}
                     <div className="grid grid-cols-2 gap-4 mb-4">
                       {/* Database */}
                       <div>
@@ -1267,50 +1340,67 @@ export default function WorkspacePage({ onLogout }) {
                         </div>
                       </div>
 
-                      {/* Role with Reset Password */}
-                      <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <label className="text-[13px] font-semibold text-slate-700">Role</label>
-                          <button 
-                            type="button" 
-                            onClick={() => alert('Password reset link sent to your registered account.')}
-                            className="text-[12px] font-semibold text-indigo-600 hover:underline cursor-pointer"
-                          >
-                            Reset password
-                          </button>
+                      {/* Role with Reset Password (for PostgreSQL/MySQL) OR File Path (for SQLite) */}
+                      {selectedConnection.type === 'SQLite' ? (
+                        <div>
+                          <label className="text-[13px] font-semibold text-slate-700 block mb-1.5">File Path</label>
+                          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 shadow-2xs">
+                            <span className="text-[12.5px] font-mono text-slate-800 truncate" title={selectedConnection.filePath || selectedConnection.host}>
+                              {selectedConnection.filePath || selectedConnection.host || '/var/data/analytics.sqlite'}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-2xs">
-                          <span className="text-[13.5px] font-medium text-slate-800">{selectedConnection.role}</span>
-                          <ChevronDown size={14} className="text-slate-400" />
+                      ) : (
+                        <div>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label className="text-[13px] font-semibold text-slate-700">Role</label>
+                            <button 
+                              type="button" 
+                              onClick={() => alert('Password reset link sent to your registered account.')}
+                              className="text-[12px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+                            >
+                              Reset password
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-2xs">
+                            <span className="text-[13.5px] font-medium text-slate-800">{selectedConnection.role}</span>
+                            <ChevronDown size={14} className="text-slate-400" />
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
 
-                    {/* Third Row: Connection String selector & Connection Pooling toggle */}
+                    {/* Third Row: Connection String selector & Connection Pooling toggle (or Embedded file for SQLite) */}
                     <div className="flex items-center justify-between mb-3 pt-1">
                       <div className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-800 cursor-pointer">
                         <span>Connection string</span>
                         <ChevronDown size={14} className="text-slate-500" />
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        {/* Toggle switch */}
-                        <button
-                          type="button"
-                          onClick={() => setDetailsPooling(!detailsPooling)}
-                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                            detailsPooling ? 'bg-indigo-600' : 'bg-slate-300'
-                          }`}
-                        >
-                          <span
-                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                              detailsPooling ? 'translate-x-5' : 'translate-x-0'
+                      {selectedConnection.type !== 'SQLite' ? (
+                        <div className="flex items-center gap-2">
+                          {/* Toggle switch */}
+                          <button
+                            type="button"
+                            onClick={() => setDetailsPooling(!detailsPooling)}
+                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                              detailsPooling ? 'bg-indigo-600' : 'bg-slate-300'
                             }`}
-                          />
-                        </button>
-                        <span className="text-[13px] font-medium text-slate-700">Connection pooling</span>
-                        <Info size={14} className="text-slate-400" />
-                      </div>
+                          >
+                            <span
+                              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                                detailsPooling ? 'translate-x-5' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                          <span className="text-[13px] font-medium text-slate-700">Connection pooling</span>
+                          <Info size={14} className="text-slate-400" />
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-purple-700 bg-purple-50 border border-purple-200/70 px-2.5 py-0.5 rounded-full">
+                          <span>Embedded File Mode</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Code Snippet Box matching Image 2 */}
@@ -1320,15 +1410,21 @@ export default function WorkspacePage({ onLogout }) {
                       </p>
 
                       <div className="flex items-center justify-between border-t border-slate-200/60 pt-3">
-                        {/* Show password button */}
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
-                        >
-                          {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
-                          <span>{showPassword ? 'Hide password' : 'Show password'}</span>
-                        </button>
+                        {/* Show password button (only for PostgreSQL / MySQL) */}
+                        {selectedConnection.type !== 'SQLite' ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword(!showPassword)}
+                            className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+                          >
+                            {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                            <span>{showPassword ? 'Hide password' : 'Show password'}</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11.5px] text-slate-400 font-medium">
+                            Local disk database · No password required
+                          </span>
+                        )}
 
                         {/* Copy snippet button */}
                         <button
@@ -1515,82 +1611,104 @@ export default function WorkspacePage({ onLogout }) {
                                   engine: selected,
                                   port: selected === 'postgresql' ? '5432' : selected === 'mysql' ? '3306' : 'File'
                                 });
-                                // Validate engine immediately
-                                const check = validateEngine(selected);
-                                if (!check.valid) {
-                                  setCreateError(check.error);
-                                } else {
-                                  setCreateError('');
-                                }
+                                setCreateError('');
                               }}
-                              className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-[13px] text-slate-800 focus:border-indigo-500 focus:outline-none"
+                              className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-[13px] text-slate-800 focus:border-indigo-500 focus:outline-none cursor-pointer"
                             >
-                              <optgroup label="Supported Databases">
-                                <option value="postgresql">PostgreSQL (Supported)</option>
-                                <option value="mysql">MySQL (Supported)</option>
-                                <option value="sqlite">SQLite (Supported)</option>
-                              </optgroup>
-                              <optgroup label="Other Engines (Will be rejected)">
-                                <option value="mongodb">MongoDB (Not supported)</option>
-                                <option value="sqlserver">Microsoft SQL Server (Not supported)</option>
-                                <option value="oracle">Oracle Database (Not supported)</option>
-                                <option value="redis">Redis (Not supported)</option>
-                              </optgroup>
+                              <option value="postgresql">PostgreSQL</option>
+                              <option value="mysql">MySQL</option>
+                              <option value="sqlite">SQLite</option>
                             </select>
                           </div>
 
-                          <div className="grid grid-cols-2 gap-3">
-                            <div>
-                              <label className="text-[12px] font-semibold text-slate-700 block mb-1">Host / Endpoint</label>
-                              <input
-                                type="text"
-                                value={createManual.host}
-                                onChange={(e) => setCreateManual({ ...createManual, host: e.target.value })}
-                                placeholder="localhost or cloud url"
-                                className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
-                              />
+                          {/* IF SQLITE: ONLY Database name and File path! */}
+                          {createManual.engine === 'sqlite' ? (
+                            <div className="space-y-3">
+                              <div>
+                                <label className="text-[12px] font-semibold text-slate-700 block mb-1">
+                                  Database Name
+                                </label>
+                                <input
+                                  type="text"
+                                  value={createManual.database}
+                                  onChange={(e) => setCreateManual({ ...createManual, database: e.target.value })}
+                                  placeholder="e.g. analytics.sqlite"
+                                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[12px] font-semibold text-slate-700 block mb-1">
+                                  File Path
+                                </label>
+                                <input
+                                  type="text"
+                                  value={createManual.filePath}
+                                  onChange={(e) => setCreateManual({ ...createManual, filePath: e.target.value })}
+                                  placeholder="e.g. /var/data/analytics.sqlite or ./database.sqlite"
+                                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-[12.5px] font-mono focus:border-indigo-500 focus:outline-none"
+                                />
+                                <span className="text-[11px] text-slate-400 mt-1 block">
+                                  Path to your SQLite database file on disk.
+                                </span>
+                              </div>
                             </div>
-                            <div>
-                              <label className="text-[12px] font-semibold text-slate-700 block mb-1">Port</label>
-                              <input
-                                type="text"
-                                value={createManual.port}
-                                onChange={(e) => setCreateManual({ ...createManual, port: e.target.value })}
-                                className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[12px] font-semibold text-slate-700 block mb-1">Database Name</label>
-                              <input
-                                type="text"
-                                value={createManual.database}
-                                onChange={(e) => setCreateManual({ ...createManual, database: e.target.value })}
-                                placeholder="e.g. production_db"
-                                className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[12px] font-semibold text-slate-700 block mb-1">Username / Role</label>
-                              <input
-                                type="text"
-                                value={createManual.username}
-                                onChange={(e) => setCreateManual({ ...createManual, username: e.target.value })}
-                                placeholder="e.g. postgres"
-                                className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
-                              />
-                            </div>
-                          </div>
+                          ) : (
+                            /* IF POSTGRESQL OR MYSQL: Show Host, Port, Database, User, Password */
+                            <>
+                              <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                  <label className="text-[12px] font-semibold text-slate-700 block mb-1">Host / Endpoint</label>
+                                  <input
+                                    type="text"
+                                    value={createManual.host}
+                                    onChange={(e) => setCreateManual({ ...createManual, host: e.target.value })}
+                                    placeholder="localhost or cloud url"
+                                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[12px] font-semibold text-slate-700 block mb-1">Port</label>
+                                  <input
+                                    type="text"
+                                    value={createManual.port}
+                                    onChange={(e) => setCreateManual({ ...createManual, port: e.target.value })}
+                                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[12px] font-semibold text-slate-700 block mb-1">Database Name</label>
+                                  <input
+                                    type="text"
+                                    value={createManual.database}
+                                    onChange={(e) => setCreateManual({ ...createManual, database: e.target.value })}
+                                    placeholder="e.g. production_db"
+                                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[12px] font-semibold text-slate-700 block mb-1">Username / Role</label>
+                                  <input
+                                    type="text"
+                                    value={createManual.username}
+                                    onChange={(e) => setCreateManual({ ...createManual, username: e.target.value })}
+                                    placeholder="e.g. postgres"
+                                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                                  />
+                                </div>
+                              </div>
 
-                          <div>
-                            <label className="text-[12px] font-semibold text-slate-700 block mb-1">Password</label>
-                            <input
-                              type="password"
-                              value={createManual.password}
-                              onChange={(e) => setCreateManual({ ...createManual, password: e.target.value })}
-                              placeholder="••••••••••••"
-                              className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
-                            />
-                          </div>
+                              <div>
+                                <label className="text-[12px] font-semibold text-slate-700 block mb-1">Password</label>
+                                <input
+                                  type="password"
+                                  value={createManual.password}
+                                  onChange={(e) => setCreateManual({ ...createManual, password: e.target.value })}
+                                  placeholder="••••••••••••"
+                                  className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
+                                />
+                              </div>
+                            </>
+                          )}
                         </div>
                       )}
 
