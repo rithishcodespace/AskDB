@@ -2,8 +2,6 @@
 
 <div align="center">
 
-![AskDB Logo](client/src/assets/postgres-exact-tight.png) <!-- Or AskDB Brand Icon -->
-
 **Talk to your database using plain English.**  
 An agentic, self-healing AI platform that translates natural language into validated SQL queries with real-time execution, schema exploration, and audit history.
 
