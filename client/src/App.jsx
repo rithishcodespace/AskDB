@@ -7,7 +7,6 @@ import {
   CheckCheck,
   User
 } from 'lucide-react';
-import './App.css';
 
 // SVG Brand Logo - Stylized C-ring with center dot matching reference image
 const AskDBIcon = ({ size = 26 }) => (
@@ -22,7 +21,7 @@ const AskDBIcon = ({ size = 26 }) => (
     <defs>
       <linearGradient id="askdbGrad" x1="0%" y1="0%" x2="100%" y2="100%">
         <stop offset="0%" stopColor="#ec4899" />
-        <stop offset="45%" stopColor="#a855f7" />
+        <stop offset="50%" stopColor="#a855f7" />
         <stop offset="100%" stopColor="#6366f1" />
       </linearGradient>
     </defs>
@@ -79,8 +78,17 @@ const DatabaseCylinderIcon = () => (
 );
 
 // PostgreSQL Line Art Elephant Icon (exact Slonik matching reference image)
-const PostgresIcon = () => (
-  <svg width="22" height="22" viewBox="0 0 29 29" fill="none" stroke="#0284c7" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+const PostgresIcon = ({ size = 20 }) => (
+  <svg 
+    width={size} 
+    height={size} 
+    viewBox="0 0 29 29" 
+    fill="none" 
+    stroke="#0284c7" 
+    strokeWidth="1.8" 
+    strokeLinecap="round" 
+    strokeLinejoin="round"
+  >
     {/* Left Ear */}
     <path d="M7 2C4 3 1 6 1 11c0 5 2 9 6 10" />
     {/* Right Ear */}
@@ -99,18 +107,36 @@ const PostgresIcon = () => (
 );
 
 // MySQL Leaping Dolphin Outline Icon (exact Sakila silhouette matching reference image)
-const MySQLIcon = () => (
-  <svg width="22" height="22" viewBox="0 0 28 28" fill="none" stroke="#0284c7" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    {/* Dolphin body diving/curving from top-left snout to bottom-right tail */}
-    <path d="M2 3c2-2 6-3 10-1.5 5 1.8 8 5 9.5 9 1.5 4 1.5 7.5 1 11.5l1.5 3-3-1.5c-1.5-2-3-3-4.5-3.5-2-.5-4 0-6 1.5l-3-2c1.5-2 1.5-5 1.5-7.5 0-3-1-5.5-2.5-7.5L2 3z" />
-    {/* Flipper fin */}
-    <path d="M7 16c2.5.5 5 1 6.5 1.5" />
+const MySQLIcon = ({ size = 20 }) => (
+  <svg 
+    width={size} 
+    height={size} 
+    viewBox="0 0 28 28" 
+    fill="none" 
+    stroke="#0284c7" 
+    strokeWidth="1.8" 
+    strokeLinecap="round" 
+    strokeLinejoin="round"
+  >
+    {/* Dolphin body silhouette leaping from top-left to bottom-right */}
+    <path d="M 2 8 C 2 7, 5 6.5, 9 8 C 13.5 9.5, 17 12, 19 16 C 21 19, 21.5 21, 22.5 23 C 24 25, 27 26, 26 29 C 25 31, 27 32, 26 32 C 24 31, 23 29, 22 27 C 20 24, 18 21, 16 19 C 14 18, 12 21, 9 23 C 7 24, 6 22, 6 20 C 6 17, 5 14, 4 11 C 3 9, 2 8.5, 2 8 Z" />
+    {/* Pectoral flipper fin */}
+    <path d="M 7 21 C 9.5 22.5, 11.5 23.5, 12.5 25" />
   </svg>
 );
 
 // SQLite Purple Database Cylinder Icon (matching reference image)
-const SQLiteIcon = () => (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+const SQLiteIcon = ({ size = 20 }) => (
+  <svg 
+    width={size} 
+    height={size} 
+    viewBox="0 0 24 24" 
+    fill="none" 
+    stroke="#7c3aed" 
+    strokeWidth="2" 
+    strokeLinecap="round" 
+    strokeLinejoin="round"
+  >
     <ellipse cx="12" cy="5.5" rx="8" ry="3" />
     <path d="M4 5.5v5.5c0 1.66 3.58 3 8 3s8-1.34 8-3V5.5" />
     <path d="M4 11v5.5c0 1.66 3.58 3 8 3s8-1.34 8-3V11" />
@@ -134,98 +160,121 @@ LIMIT 1;`;
   };
 
   return (
-    <div className="page-wrapper">
+    <div className="relative min-h-screen min-h-[100dvh] w-full bg-white overflow-x-hidden flex flex-col justify-between font-sans">
       {/* Background ambient lighting glow */}
-      <div className="ambient-glow" aria-hidden="true" />
+      <div 
+        className="pointer-events-none absolute top-0 right-0 z-0 h-[85vh] w-[75vw] [background:radial-gradient(circle_at_72%_30%,rgba(99,102,241,0.05)_0%,rgba(217,70,239,0.03)_40%,rgba(255,255,255,0)_70%)]" 
+        aria-hidden="true" 
+      />
 
       {/* Navigation Bar */}
-      <header className="navbar-container">
-        <div className="navbar-inner">
-          <div className="brand-logo">
+      <header className="relative z-20 w-full px-8 py-6 shrink-0">
+        <div className="mx-auto flex max-w-[1240px] items-center justify-between">
+          <div className="flex items-center gap-2.5 cursor-pointer select-none no-underline">
             <AskDBIcon size={30} />
-            <span className="brand-name">AskDB</span>
+            <span className="text-[21px] font-extrabold tracking-[-0.03em] text-slate-900">AskDB</span>
           </div>
 
-          <nav className="nav-menu">
-            <div className="nav-item has-dropdown">
+          <nav className="hidden md:flex items-center gap-9">
+            <div className="group flex items-center gap-1.5 text-[14.5px] font-medium text-slate-600 transition-colors hover:text-slate-900 cursor-pointer select-none">
               <span>Product</span>
-              <ChevronDown size={14} className="dropdown-arrow" />
+              <ChevronDown size={14} className="text-slate-500 transition-transform group-hover:translate-y-0.5" />
             </div>
-            <div className="nav-item">
+            <div className="flex items-center gap-1.5 text-[14.5px] font-medium text-slate-600 transition-colors hover:text-slate-900 cursor-pointer select-none">
               <span>Solution</span>
             </div>
-            <div className="nav-item has-dropdown">
+            <div className="group flex items-center gap-1.5 text-[14.5px] font-medium text-slate-600 transition-colors hover:text-slate-900 cursor-pointer select-none">
               <span>Resources</span>
-              <ChevronDown size={14} className="dropdown-arrow" />
+              <ChevronDown size={14} className="text-slate-500 transition-transform group-hover:translate-y-0.5" />
             </div>
           </nav>
 
-          <div className="nav-actions">
-            <a href="#login" className="login-link">Login</a>
-            <button className="signup-btn">Sign up</button>
+          <div className="flex items-center gap-6">
+            <a href="#login" className="text-[14.5px] font-medium text-slate-900 transition-colors hover:text-indigo-600">
+              Login
+            </a>
+            <button className="rounded-[10px] bg-indigo-600 px-[22px] py-[9px] text-[14px] font-semibold text-white shadow-[0_4px_12px_rgba(79,70,229,0.25)] transition-all hover:bg-indigo-700 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(79,70,229,0.35)] cursor-pointer">
+              Sign up
+            </button>
           </div>
         </div>
       </header>
 
       {/* Main Hero Container - Vertically Centered */}
-      <main className="hero-section">
-        <div className="hero-grid">
+      <main className="relative z-10 w-full max-w-[1260px] mx-auto px-8 py-4 flex-1 flex flex-col justify-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-[1fr_1.35fr] items-center gap-12">
           {/* Left Column: Heading, Subtitle & Primary CTA */}
-          <div className="hero-left">
-            <h1 className="hero-title">
+          <div className="text-left max-lg:text-center max-lg:flex max-lg:flex-col max-lg:items-center">
+            <h1 className="text-[52px] font-extrabold leading-[1.12] tracking-[-0.035em] text-slate-900 mb-[22px] max-md:text-[38px]">
               Talk to Your Database<br />
               in Plain English
             </h1>
-            <p className="hero-description">
+            <p className="text-[17.5px] font-normal leading-[1.6] text-slate-500 max-w-[470px] mb-[34px] max-lg:max-w-[580px] max-md:text-[16px]">
               An AI agent that converts natural language questions into validated SQL, executes them on your database, and returns clear, actionable insights.
             </p>
-            <div className="hero-cta-wrapper">
-              <button className="cta-primary-btn">
+            <div className="flex items-center gap-4">
+              <button className="group inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-7 py-3.5 text-[15.5px] font-semibold text-white shadow-[0_14px_30px_-4px_rgba(79,70,229,0.45),0_4px_10px_-2px_rgba(79,70,229,0.2)] transition-all hover:bg-indigo-700 hover:-translate-y-0.5 hover:shadow-[0_18px_36px_-4px_rgba(79,70,229,0.55),0_6px_14px_-2px_rgba(79,70,229,0.3)] cursor-pointer">
                 <span>Get Started Free</span>
-                <ChevronRight size={18} className="cta-chevron" strokeWidth={2.5} />
+                <ChevronRight size={18} className="transition-transform group-hover:translate-x-0.5 stroke-[2.5]" />
               </button>
             </div>
           </div>
 
           {/* Right Column: Layered UI Preview Mockup */}
-          <div className="hero-right">
-            <div className="mockup-stage">
+          <div className="relative flex justify-end items-center max-lg:justify-center">
+            <div className="relative w-full max-w-[670px] pl-5 max-lg:pl-0">
               {/* Main App Card */}
-              <div className="dashboard-card">
+              <div className="grid grid-cols-[165px_1fr] min-h-[440px] w-full rounded-[22px] border border-slate-100 bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.08),0_0_0_1px_rgba(15,23,42,0.03)] max-md:grid-cols-1 max-md:min-h-0">
                 {/* Mockup Sidebar */}
-                <aside className="mockup-sidebar">
+                <aside className="bg-white border-r border-slate-100 p-5 flex flex-col rounded-l-[22px] max-md:hidden">
                   {/* Attached logo in front of AskDB */}
-                  <div className="sidebar-brand">
+                  <div className="flex items-center gap-2 text-[18px] font-extrabold tracking-[-0.025em] text-slate-900 mb-5 pl-1">
                     <AskDBIcon size={22} />
                     <span>AskDB</span>
                   </div>
-                  <nav className="sidebar-nav">
+                  <nav className="flex flex-col gap-1.5">
                     <button 
-                      className={`sidebar-link ${activeTab === 'Chat' ? 'active' : ''}`}
+                      className={`flex items-center gap-2.5 rounded-[9px] px-3 py-2 text-[13px] text-left transition-all cursor-pointer ${
+                        activeTab === 'Chat' 
+                          ? 'border-[1.5px] border-purple-300 bg-[#fbfaff] font-semibold text-purple-700' 
+                          : 'border-[1.5px] border-transparent font-medium text-slate-800 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
                       onClick={() => setActiveTab('Chat')}
                     >
                       <ChatIcon />
                       <span>Chat</span>
                     </button>
                     <button 
-                      className={`sidebar-link ${activeTab === 'Connections' ? 'active' : ''}`}
+                      className={`flex items-center gap-2.5 rounded-[9px] px-3 py-2 text-[13px] text-left transition-all cursor-pointer ${
+                        activeTab === 'Connections' 
+                          ? 'border-[1.5px] border-purple-300 bg-[#fbfaff] font-semibold text-purple-700' 
+                          : 'border-[1.5px] border-transparent font-medium text-slate-800 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
                       onClick={() => setActiveTab('Connections')}
                     >
                       <ConnectionsIcon />
                       <span>Connections</span>
                     </button>
                     <button 
-                      className={`sidebar-link ${activeTab === 'Schema' ? 'active' : ''}`}
+                      className={`flex items-center gap-2.5 rounded-[9px] px-3 py-2 text-[13px] text-left transition-all cursor-pointer ${
+                        activeTab === 'Schema' 
+                          ? 'border-[1.5px] border-purple-300 bg-[#fbfaff] font-semibold text-purple-700' 
+                          : 'border-[1.5px] border-transparent font-medium text-slate-800 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
                       onClick={() => setActiveTab('Schema')}
                     >
                       <SchemaIcon />
-                      <span className="multiline-nav-label">
+                      <span className="flex flex-col leading-[1.25]">
                         <span>Schema</span>
                         <span>Explorer</span>
                       </span>
                     </button>
                     <button 
-                      className={`sidebar-link ${activeTab === 'History' ? 'active' : ''}`}
+                      className={`flex items-center gap-2.5 rounded-[9px] px-3 py-2 text-[13px] text-left transition-all cursor-pointer ${
+                        activeTab === 'History' 
+                          ? 'border-[1.5px] border-purple-300 bg-[#fbfaff] font-semibold text-purple-700' 
+                          : 'border-[1.5px] border-transparent font-medium text-slate-800 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
                       onClick={() => setActiveTab('History')}
                     >
                       <HistoryIcon />
@@ -235,58 +284,58 @@ LIMIT 1;`;
                 </aside>
 
                 {/* Mockup Content Area */}
-                <div className="mockup-content">
-                  <header className="content-header">
-                    <div className="content-header-titles">
-                      <h2 className="content-title">Ask your data</h2>
-                      <p className="content-subtitle">Get insights from your database using natural language</p>
+                <div className="bg-white p-6 pb-[75px] flex flex-col rounded-r-[22px] max-md:pb-6">
+                  <header className="flex justify-between items-start mb-3.5">
+                    <div className="flex flex-col gap-0.5">
+                      <h2 className="text-[17px] font-bold tracking-[-0.02em] text-slate-900 m-0">Ask your data</h2>
+                      <p className="text-[11.5px] font-normal text-slate-500 m-0">Get insights from your database using natural language</p>
                     </div>
-                    {/* Removed '(PostgreSQL)' - now just 'company_db' */}
-                    <div className="db-selector-pill">
-                      <span className="status-dot-green"></span>
-                      <span className="db-pill-name">company_db</span>
-                      <ChevronDown size={12} className="db-pill-chevron" />
+                    {/* Database selector pill - only company_db with green dot */}
+                    <div className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11.5px] font-medium text-slate-800 select-none cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                      <span className="h-[7px] w-[7px] rounded-full bg-emerald-500 shadow-[0_0_0_2px_rgba(34,197,94,0.2)]"></span>
+                      <span>company_db</span>
+                      <ChevronDown size={12} className="text-slate-500" />
                     </div>
                   </header>
 
-                  <div className="chat-thread">
+                  <div className="flex flex-col gap-2.5">
                     {/* User Prompt */}
-                    <div className="chat-msg user-msg">
-                      <div className="msg-bubble user-bubble">
+                    <div className="flex items-start justify-end gap-2.5">
+                      <div className="rounded-[14px_14px_3px_14px] bg-[#f1edff] px-[14px] py-2 text-[12px] font-medium leading-[1.45] text-indigo-950 text-left max-w-[270px]">
                         Which department has the highest<br />average salary?
                       </div>
-                      <div className="user-avatar">
+                      <div className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-purple-200 bg-white">
                         <User size={14} color="#7c3aed" />
                       </div>
                     </div>
 
                     {/* AI Response */}
-                    <div className="chat-msg ai-msg">
-                      <div className="ai-avatar">
+                    <div className="flex items-start gap-2.5">
+                      <div className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-purple-700 mt-0.5 shadow-[0_2px_6px_rgba(109,40,217,0.3)]">
                         <DatabaseCylinderIcon />
                       </div>
-                      <div className="ai-body">
-                        <div className="ai-caption">Here's the result:</div>
-                        <div className="result-table-card">
-                          <table className="result-table">
+                      <div className="flex-1">
+                        <div className="text-[12px] font-semibold text-slate-900 mb-1.5">Here's the result:</div>
+                        <div className="rounded-lg border border-slate-100 bg-white overflow-hidden">
+                          <table className="w-full border-collapse text-[11px]">
                             <thead>
                               <tr>
-                                <th className="col-dept">department</th>
-                                <th className="col-salary">average_salary</th>
+                                <th className="bg-slate-100 px-3 py-1.5 text-left font-semibold text-slate-800 border-b border-slate-100">department</th>
+                                <th className="bg-slate-100 px-3 py-1.5 text-right font-semibold text-slate-800 border-b border-slate-100 [font-feature-settings:'tnum']">average_salary</th>
                               </tr>
                             </thead>
                             <tbody>
                               <tr>
-                                <td className="cell-dept">Engineering</td>
-                                <td className="cell-salary">128,450</td>
+                                <td className="px-3 py-1 text-slate-800 border-b border-slate-50">Engineering</td>
+                                <td className="px-3 py-1 text-slate-800 border-b border-slate-50 text-right [font-feature-settings:'tnum']">128,450</td>
                               </tr>
                               <tr>
-                                <td className="cell-dept">Product</td>
-                                <td className="cell-salary">118,200</td>
+                                <td className="px-3 py-1 text-slate-800 border-b border-slate-50">Product</td>
+                                <td className="px-3 py-1 text-slate-800 border-b border-slate-50 text-right [font-feature-settings:'tnum']">118,200</td>
                               </tr>
                               <tr>
-                                <td className="cell-dept">Sales</td>
-                                <td className="cell-salary">105,760</td>
+                                <td className="px-3 py-1 text-slate-800">Sales</td>
+                                <td className="px-3 py-1 text-slate-800 text-right [font-feature-settings:'tnum']">105,760</td>
                               </tr>
                             </tbody>
                           </table>
@@ -298,54 +347,54 @@ LIMIT 1;`;
               </div>
 
               {/* Overlapping Card 1: Generated SQL (Bottom Left Corner) */}
-              <div className="floating-card sql-card">
-                <div className="sql-card-header">
-                  <div className="sql-badge-title">
-                    <span className="sql-brackets-icon">&lt;/&gt;</span>
+              <div className="absolute -bottom-[24px] -left-[20px] z-10 w-[330px] box-border rounded-2xl border border-purple-100 bg-white p-3 shadow-[0_20px_40px_-10px_rgba(79,70,229,0.12),0_4px_12px_-2px_rgba(0,0,0,0.04)] transition-all hover:-translate-y-0.5 hover:shadow-[0_24px_45px_-10px_rgba(79,70,229,0.16),0_6px_16px_-2px_rgba(0,0,0,0.06)] max-md:relative max-md:bottom-auto max-md:left-auto max-md:w-full max-md:mt-4">
+                <div className="flex items-center justify-between px-0.5">
+                  <div className="flex items-center gap-1.5 text-[12px] font-bold text-slate-900">
+                    <span className="font-mono text-[13px] font-bold text-purple-700">&lt;/&gt;</span>
                     <span>Generated SQL</span>
                   </div>
                   <button 
                     onClick={handleCopy} 
-                    className="copy-sql-btn"
+                    className="rounded p-1 text-slate-400 transition-all hover:bg-purple-50 hover:text-indigo-600 cursor-pointer"
                     title="Copy SQL"
                   >
                     {copied ? <CheckCheck size={14} color="#22c55e" /> : <Copy size={14} />}
                   </button>
                 </div>
-                <div className="sql-inner-box">
-                  <pre className="sql-code-block">
+                <div className="mt-2 w-full box-border overflow-hidden rounded-[10px] bg-[#f1edff] px-3 py-2.5">
+                  <pre className="m-0 font-mono text-[9.5px] leading-[1.55] text-slate-800 whitespace-pre box-border overflow-x-hidden">
                     <code>
-                      <span className="kw">SELECT</span> department, <span className="kw">AVG</span>(salary) <span className="kw">AS</span> average_salary{'\n'}
-                      <span className="kw">FROM</span> employees{'\n'}
-                      <span className="kw">GROUP BY</span> department{'\n'}
-                      <span className="kw">ORDER BY</span> average_salary <span className="kw">DESC</span>{'\n'}
-                      <span className="kw">LIMIT</span> 1;
+                      <span className="font-bold text-purple-700">SELECT</span> department, <span className="font-bold text-purple-700">AVG</span>(salary) <span className="font-bold text-purple-700">AS</span> average_salary{'\n'}
+                      <span className="font-bold text-purple-700">FROM</span> employees{'\n'}
+                      <span className="font-bold text-purple-700">GROUP BY</span> department{'\n'}
+                      <span className="font-bold text-purple-700">ORDER BY</span> average_salary <span className="font-bold text-purple-700">DESC</span>{'\n'}
+                      <span className="font-bold text-purple-700">LIMIT</span> 1;
                     </code>
                   </pre>
                 </div>
               </div>
 
               {/* Overlapping Card 2: Database Compatibility Pills (Bottom Right Corner) */}
-              <div className="floating-card db-card">
-                <div className="db-item">
-                  <PostgresIcon />
-                  <span className="db-name">PostgreSQL</span>
-                  <span className="check-badge">
-                    <Check size={9} strokeWidth={3.5} color="#ffffff" />
+              <div className="absolute -bottom-[16px] -right-[8px] z-10 flex items-center gap-3.5 rounded-xl border border-slate-100 bg-white px-3.5 py-1.5 shadow-[0_20px_40px_-10px_rgba(15,23,42,0.1),0_4px_12px_-2px_rgba(0,0,0,0.04)] transition-all hover:-translate-y-0.5 hover:shadow-[0_24px_45px_-10px_rgba(15,23,42,0.13),0_6px_16px_-2px_rgba(0,0,0,0.05)] max-md:relative max-md:bottom-auto max-md:right-auto max-md:w-full max-md:justify-around max-md:mt-3">
+                <div className="flex items-center gap-1.5">
+                  <PostgresIcon size={18} />
+                  <span className="text-[11.5px] font-semibold text-slate-800">PostgreSQL</span>
+                  <span className="flex h-[13.5px] w-[13.5px] shrink-0 items-center justify-center rounded-full bg-emerald-500">
+                    <Check size={8} strokeWidth={3.5} color="#ffffff" />
                   </span>
                 </div>
-                <div className="db-item">
-                  <MySQLIcon />
-                  <span className="db-name">MySQL</span>
-                  <span className="check-badge">
-                    <Check size={9} strokeWidth={3.5} color="#ffffff" />
+                <div className="flex items-center gap-1.5">
+                  <MySQLIcon size={18} />
+                  <span className="text-[11.5px] font-semibold text-slate-800">MySQL</span>
+                  <span className="flex h-[13.5px] w-[13.5px] shrink-0 items-center justify-center rounded-full bg-emerald-500">
+                    <Check size={8} strokeWidth={3.5} color="#ffffff" />
                   </span>
                 </div>
-                <div className="db-item">
-                  <SQLiteIcon />
-                  <span className="db-name">SQLite</span>
-                  <span className="check-badge">
-                    <Check size={9} strokeWidth={3.5} color="#ffffff" />
+                <div className="flex items-center gap-1.5">
+                  <SQLiteIcon size={18} />
+                  <span className="text-[11.5px] font-semibold text-slate-800">SQLite</span>
+                  <span className="flex h-[13.5px] w-[13.5px] shrink-0 items-center justify-center rounded-full bg-emerald-500">
+                    <Check size={8} strokeWidth={3.5} color="#ffffff" />
                   </span>
                 </div>
               </div>
@@ -355,17 +404,17 @@ LIMIT 1;`;
       </main>
 
       {/* Bottom Social Proof / Trust Section */}
-      <footer className="social-proof-bar">
-        <div className="proof-group">
+      <footer className="relative z-10 w-full px-8 pt-5 pb-8 shrink-0 flex justify-center items-center">
+        <div className="inline-flex items-center gap-9 max-md:flex-col max-md:gap-3">
           {/* Replaces 'Backed by Y Combinator' with 'Power by AI' */}
-          <div className="power-by-ai-badge">
-            <div className="ai-icon-box">
-              <span className="ai-tag-text">AI</span>
+          <div className="inline-flex items-center gap-2 select-none cursor-pointer transition-transform hover:scale-[1.02]">
+            <div className="flex h-[22px] w-[22px] items-center justify-center rounded-[5px] bg-[#ff5722] shadow-[0_2px_4px_rgba(255,87,34,0.25)]">
+              <span className="text-[11px] font-extrabold text-white leading-none tracking-[-0.3px]">AI</span>
             </div>
-            <span className="power-text">Power by AI</span>
+            <span className="text-[14.5px] font-bold text-[#ff5722] tracking-[-0.01em]">Power by AI</span>
           </div>
 
-          <div className="trusted-text">
+          <div className="text-[14.5px] font-medium text-slate-500">
             Trusted by Data-Driven Teams
           </div>
         </div>
