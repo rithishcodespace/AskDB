@@ -64,7 +64,7 @@ const SQLiteIcon = ({ size = 28 }) => (
   </svg>
 );
 
-export default function AuthPage({ initialMode = 'signup', onBackToHome }) {
+export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthSuccess }) {
   const [mode, setMode] = useState(initialMode); // 'signup' or 'login'
   const [showPassword, setShowPassword] = useState(false);
   const [formData, setFormData] = useState({
@@ -76,6 +76,9 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     console.log(`Submitting ${mode} form:`, formData);
+    if (onAuthSuccess) {
+      onAuthSuccess();
+    }
   };
 
   const isSignup = mode === 'signup';
@@ -218,6 +221,7 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome }) {
             {/* Continue with Google */}
             <button
               type="button"
+              onClick={onAuthSuccess}
               className="h-10 w-full rounded-xl border border-slate-200 bg-white font-semibold text-[13px] text-slate-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:bg-slate-50 hover:border-slate-300 transition-all cursor-pointer flex items-center justify-center gap-2.5 active:bg-slate-100"
             >
               <GoogleIcon />

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import AuthPage from './AuthPage';
+import WorkspacePage from './WorkspacePage';
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
 import { 
@@ -121,11 +122,12 @@ const SQLiteIcon = ({ size = 20 }) => (
 export default function App() {
   const [currentPage, setCurrentPage] = useState(() => {
     const hash = window.location.hash;
-    if (hash === '#login' || hash === '#signup') return 'auth';
+    if (hash.startsWith('#workspace')) return 'workspace';
+    if (hash.startsWith('#login') || hash.startsWith('#signup')) return 'auth';
     return 'landing';
   });
   const [authMode, setAuthMode] = useState(() => {
-    return window.location.hash === '#login' ? 'login' : 'signup';
+    return window.location.hash.startsWith('#login') ? 'login' : 'signup';
   });
 
   const [copied, setCopied] = useState(false);
@@ -134,12 +136,16 @@ export default function App() {
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash;
-      if (hash === '#login') {
+      if (hash.startsWith('#workspace')) {
+        setCurrentPage('workspace');
+      } else if (hash.startsWith('#login')) {
         setAuthMode('login');
         setCurrentPage('auth');
-      } else if (hash === '#signup') {
+      } else if (hash.startsWith('#signup')) {
         setAuthMode('signup');
         setCurrentPage('auth');
+      } else if (hash === '' || hash === '#') {
+        setCurrentPage('landing');
       }
     };
     window.addEventListener('hashchange', handleHashChange);
@@ -150,6 +156,11 @@ export default function App() {
     setAuthMode(mode);
     setCurrentPage('auth');
     window.location.hash = `#${mode}`;
+  };
+
+  const navigateToWorkspace = () => {
+    setCurrentPage('workspace');
+    window.location.hash = '#workspace';
   };
 
   const navigateToHome = () => {
@@ -169,8 +180,18 @@ LIMIT 1;`;
     setTimeout(() => setCopied(false), 2000);
   };
 
+  if (currentPage === 'workspace') {
+    return <WorkspacePage onLogout={navigateToHome} />;
+  }
+
   if (currentPage === 'auth') {
-    return <AuthPage initialMode={authMode} onBackToHome={navigateToHome} />;
+    return (
+      <AuthPage 
+        initialMode={authMode} 
+        onBackToHome={navigateToHome} 
+        onAuthSuccess={navigateToWorkspace} 
+      />
+    );
   }
 
   return (
@@ -190,6 +211,12 @@ LIMIT 1;`;
           </div>
 
           <nav className="hidden md:flex items-center gap-9">
+            <button 
+              onClick={navigateToWorkspace}
+              className="text-[14.5px] font-medium text-slate-600 transition-colors hover:text-slate-900 cursor-pointer bg-transparent border-none p-0"
+            >
+              Workspace
+            </button>
             <div className="group flex items-center gap-1.5 text-[14.5px] font-medium text-slate-600 transition-colors hover:text-slate-900 cursor-pointer select-none">
               <span>Product</span>
               <ChevronDown size={14} className="text-slate-500 transition-transform group-hover:translate-y-0.5" />
