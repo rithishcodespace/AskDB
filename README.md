@@ -1,2 +1,235 @@
-# AskDB
-Talk to your databases using natural language. An agentic AI platform for intelligent, secure, multi-database querying.
+# AskDB — AI Database Assistant
+
+<div align="center">
+
+![AskDB Logo](client/src/assets/postgres-exact-tight.png) <!-- Or AskDB Brand Icon -->
+
+**Talk to your database using plain English.**  
+An agentic, self-healing AI platform that translates natural language into validated SQL queries with real-time execution, schema exploration, and audit history.
+
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Vite](https://img.shields.io/badge/Vite-8.x-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
+[![TailwindCSS](https://img.shields.io/badge/TailwindCSS-v4-38B2AC?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Agentic_Workflow-FF6F00)](https://langchain-ai.github.io/langgraph/)
+[![Model Context Protocol](https://img.shields.io/badge/MCP-Protocol_Compliant-7C3AED)](https://modelcontextprotocol.io/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+[Features](#-key-features) • [System Architecture](#-system-architecture) • [Supported Databases](#-supported-databases) • [Project Structure](#-project-structure) • [Getting Started](#-getting-started) • [Security](#-security--validation)
+
+</div>
+
+---
+
+## 📖 Overview
+
+**AskDB** bridges the gap between natural language and relational databases. Powered by **LangGraph agent workflows**, **Retrieval-Augmented Generation (RAG)**, and the **Model Context Protocol (MCP)**, AskDB enables anyone—from product managers and analysts to developers—to ask questions about their business data in plain English and instantly receive validated SQL, formatted results, and automated error recovery.
+
+---
+
+## ⚡ Key Features
+
+- **🗣️ Natural Language to Verified SQL**: Ask questions like *"Which department has the highest average salary?"* or *"Top 5 customers by revenue"* and receive syntactically verified, optimized SQL.
+- **🔄 In-Place Result & SQL View Swap**: See the data table immediately. Click `View SQL Query` to replace the table with the syntax-highlighted SQL statement, or swap back with a single click.
+- **📑 Automatic Table Pagination**: Query responses automatically paginate (default 8 rows per page), filling the vertical viewport cleanly without awkward scroll gaps.
+- **🔁 Autonomous Self-Healing Agent**: If a generated query fails schema validation or database execution, the LangGraph agent intercepts the error, diagnoses the problem, and automatically corrects and retries the query.
+- **🧠 Schema-Aware RAG**: High-dimensional semantic retrieval over database schemas, metadata, constraints, and table documentation ensure accurate column mapping.
+- **🔌 Model Context Protocol (MCP) Integration**: Communicates with database environments via standardized MCP database tools for schema inspection and secure query execution.
+- **💾 Comprehensive Database Vault**:
+  - Detailed connection inspector (Compute status, Branch, Role, Connection pooling toggle, Masked URI strings, Password reveal).
+  - Specialized SQLite setup requiring only Database Name and File Path.
+  - Strict engine validation that permits only supported relational databases.
+- **📜 Audit & Query History**:
+  - Full audit trail of all translated queries with latency and execution status.
+  - Search filter and customizable pagination (`3`, `4`, `6`, or `10` per page).
+  - Click any query card to expand and inspect the exact **Query Result Table** returned.
+- **📐 Interactive Schema Explorer**: Browse tables, primary keys, foreign keys, column datatypes, and table row counts.
+
+---
+
+## 🏗️ System Architecture
+
+AskDB employs an agentic pipeline connecting a reactive React frontend to a LangGraph-powered orchestration engine with RAG context retrieval and MCP database execution tools.
+
+```mermaid
+flowchart TD
+    U["User: Natural Language Question"]
+    FE["React Frontend"]
+    EX["Express.js Backend"]
+    LG["LangGraph Agent"]
+
+    U --> FE
+    FE -->|"POST /chat"| EX
+    EX --> LG
+
+    subgraph AGENT["LangGraph Workflow"]
+        A["Analyze Question"]
+        B["Retrieve Context"]
+        C["Generate SQL"]
+        D["Validate SQL"]
+        E{"Valid SQL?"}
+        F["Execute Query"]
+        G{"Execution Successful?"}
+        H["Analyze Results"]
+        I["Generate Answer"]
+        J["Correct SQL / Retry"]
+
+        A --> B
+        B --> C
+        C --> D
+        D --> E
+        E -->|"No"| J
+        J --> C
+        E -->|"Yes"| F
+        F --> G
+        G -->|"No"| J
+        G -->|"Yes"| H
+        H --> I
+    end
+
+    LG --> A
+
+    subgraph KNOWLEDGE["RAG Module"]
+        R1["Schema Documentation"]
+        R2["Embeddings"]
+        R3["Vector Database"]
+        R4["Semantic Retriever"]
+        R1 --> R2 --> R3 --> R4
+    end
+
+    B <-->|"Retrieve relevant context"| R4
+
+    subgraph TOOLS["MCP Module"]
+        M1["MCP Client"]
+        M2["MCP Server"]
+        M3["Database Tools"]
+        M1 <-->|"MCP Protocol"| M2
+        M2 --> M3
+    end
+
+    B -.->|"Live schema tools"| M1
+    F --> M1
+    M3 --> DB[("Connected Database")]
+
+    I --> EX
+    EX -->|"Answer + SQL + Results"| FE 
+```
+
+### Architectural Highlights
+
+1. **User Request & API Gateway**: The user enters a question in the modern React frontend, which sends a payload to the backend service.
+2. **LangGraph Agent Workflow**:
+   - **Analyze Question**: Extracts intent, target metrics, dimensions, aggregations, and filtering criteria.
+   - **Retrieve Context**: Pulls relevant schema representations, table relationships, and semantic embeddings via the RAG module.
+   - **Generate & Validate SQL**: Produces dialect-specific SQL (Postgres, MySQL, or SQLite) and checks syntax against AST validators.
+   - **Auto-Correction Loop**: If validation fails or runtime errors occur (e.g. unknown column, type mismatch), the agent enters the retry node `[Correct SQL / Retry]` to reformulate the query with the error message as feedback.
+3. **Model Context Protocol (MCP)**:
+   - MCP Client connects to standard MCP database servers.
+   - Secure execution of read-only queries against PostgreSQL, MySQL, or local SQLite instances.
+4. **Response Delivery**: The verified SQL, execution latency, formatted result rows, and column metadata return to the UI for immediate rendering.
+
+---
+
+## 🗄️ Supported Databases
+
+AskDB strictly supports verified relational databases. Non-relational protocols (such as MongoDB, Redis, etc.) are rejected upfront by input validators.
+
+| Database Engine | Connection URI Format | Key Supported Features |
+| :--- | :--- | :--- |
+| **PostgreSQL** | `postgresql://user:password@host:5432/dbname?sslmode=require` | Connection Pooling, Schemas, CTEs, Window functions |
+| **MySQL** | `mysql://user:password@host:3306/dbname?ssl-mode=REQUIRED` | ACID Transactions, Prepared statements, Indexes |
+| **SQLite** | `sqlite:///path/to/database.db` or `./data.sqlite` | Zero-configuration, Local embedded file, Fast testing |
+
+---
+
+## 📁 Project Structure
+
+```text
+AskDB/
+├── client/                     # Frontend Application (React 19 + Vite + Tailwind CSS v4)
+│   ├── src/
+│   │   ├── assets/             # Exact brand logos (PostgreSQL, MySQL, SQLite)
+│   │   ├── App.jsx             # Main router & state coordinator
+│   │   ├── AuthPage.jsx        # Login & Signup authentication portal
+│   │   ├── LandingPage.jsx     # Marketing landing page with hero & visual demo
+│   │   ├── WorkspacePage.jsx   # Core Workspace (Chat, Connections, Schema, History)
+│   │   ├── index.css           # Global typography & Tailwind utilities
+│   │   └── main.jsx            # Entry point
+│   ├── package.json
+│   └── vite.config.js
+├── server/                     # Backend API & Agent Service
+│   ├── src/
+│   │   └── server/             # Express / Python API service & LangGraph agents
+│   ├── pyproject.toml          # Python dependencies & configuration
+│   └── README.md
+├── LICENSE                     # MIT License
+└── README.md                   # Project documentation
+```
+
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- **Node.js**: `v18.0.0` or higher
+- **npm** or **pnpm**
+- **Python**: `3.11+` (for Python agent service / UV environment)
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/rithishcodespace/AskDB.git
+cd AskDB
+```
+
+### 2. Frontend Setup
+
+```bash
+cd client
+npm install
+npm run dev
+```
+
+The frontend will start at `http://localhost:5174/` (or your configured Vite port).
+
+### 3. Build for Production
+
+```bash
+cd client
+npm run build
+```
+
+The production assets will be output to `client/dist`.
+
+### 4. Running the Workspace
+
+Open your browser and navigate to:
+- **Landing Page**: `http://localhost:5174/`
+- **Login / Signup**: Click **Sign In** or **Get Started Free**
+- **Workspace**: Click **Open Workspace** or navigate to `http://localhost:5174/#workspace`
+
+---
+
+## 🛡️ Security & Validation
+
+- **Strict Dialect Guardrails**: Input connection strings are validated against strict URI schemes. Unsupported engines are rejected with descriptive alerts before any network traffic is initiated.
+- **SQL Sanitization & Read-Only Protection**: The MCP database client enforces read-only permissions and parameterizes queries to prevent SQL injection.
+- **Credential Masking**: Password fields and database secrets are automatically masked in the UI with one-click toggles and clipboard protection.
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome! Please follow these steps:
+
+1. Fork the repository.
+2. Create a feature branch: `git checkout -b feature/my-new-feature`
+3. Commit your changes: `git commit -m "feat: add support for new feature"`
+4. Push to your branch: `git push origin feature/my-new-feature`
+5. Open a Pull Request.
+
+---
+
+## 📄 License
+
+This project is licensed under the [MIT License](LICENSE).
