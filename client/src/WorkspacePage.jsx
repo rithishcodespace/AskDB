@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
+import SchemaVisualizer from './SchemaVisualizer';
 
 // Stylized AskDB C-Ring Gradient Logo matching Landing Page & Auth Page
 const AskDBIcon = ({ size = 28 }) => (
@@ -2094,94 +2095,10 @@ export default function WorkspacePage({ user, onLogout }) {
           )}
 
           {/* -------------------------------------------------------- */}
-          {/* VIEW C: SCHEMA EXPLORER                                  */}
+          {/* VIEW C: SCHEMA EXPLORER (VISUALIZER & ER DIAGRAM)        */}
           {/* -------------------------------------------------------- */}
           {activeTab === 'schema' && (
-            <div className="mx-auto max-w-[900px] space-y-6">
-              <div>
-                <h2 className="text-[24px] font-extrabold tracking-tight text-slate-900">
-                  Schema Explorer
-                </h2>
-                <p className="text-[14px] text-slate-500 mt-1">
-                  {connectedDb ? `Inspecting schema for ${connectedDb.name} (${connectedDb.type})` : 'Connect a database to inspect its tables and schemas.'}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {[
-                  {
-                    name: 'employees',
-                    rows: '1,240 rows',
-                    columns: [
-                      { name: 'id', type: 'INT', isPk: true },
-                      { name: 'name', type: 'VARCHAR(255)' },
-                      { name: 'department', type: 'VARCHAR(100)' },
-                      { name: 'salary', type: 'DECIMAL(10,2)' },
-                      { name: 'hire_date', type: 'DATE' },
-                    ]
-                  },
-                  {
-                    name: 'departments',
-                    rows: '12 rows',
-                    columns: [
-                      { name: 'id', type: 'INT', isPk: true },
-                      { name: 'department_name', type: 'VARCHAR(100)' },
-                      { name: 'budget', type: 'BIGINT' },
-                      { name: 'head_id', type: 'INT' },
-                    ]
-                  },
-                  {
-                    name: 'sales',
-                    rows: '28,450 rows',
-                    columns: [
-                      { name: 'id', type: 'INT', isPk: true },
-                      { name: 'employee_id', type: 'INT' },
-                      { name: 'amount', type: 'DECIMAL(12,2)' },
-                      { name: 'region', type: 'VARCHAR(50)' },
-                      { name: 'created_at', type: 'TIMESTAMP' },
-                    ]
-                  },
-                  {
-                    name: 'customers',
-                    rows: '6,800 rows',
-                    columns: [
-                      { name: 'id', type: 'INT', isPk: true },
-                      { name: 'company', type: 'VARCHAR(255)' },
-                      { name: 'email', type: 'VARCHAR(255)' },
-                      { name: 'country', type: 'VARCHAR(60)' },
-                    ]
-                  }
-                ].map((tbl, idx) => (
-                  <div key={idx} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
-                    <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                      <div className="flex items-center gap-2">
-                        <Table2 size={16} className="text-purple-600" />
-                        <span className="font-bold text-[14px] text-slate-900">{tbl.name}</span>
-                      </div>
-                      <span className="text-[11px] font-semibold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
-                        {tbl.rows}
-                      </span>
-                    </div>
-
-                    <div className="mt-3 space-y-1.5">
-                      {tbl.columns.map((col, cIdx) => (
-                        <div key={cIdx} className="flex items-center justify-between text-[12px] py-1 px-2 rounded-lg hover:bg-slate-50">
-                          <div className="flex items-center gap-1.5">
-                            {col.isPk ? (
-                              <Key size={12} className="text-amber-500" />
-                            ) : (
-                              <span className="w-3" />
-                            )}
-                            <span className="font-mono text-slate-800">{col.name}</span>
-                          </div>
-                          <span className="font-mono text-[11px] text-slate-400">{col.type}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <SchemaVisualizer connectedDb={connectedDb} />
           )}
 
           {/* -------------------------------------------------------- */}

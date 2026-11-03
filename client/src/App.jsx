@@ -119,6 +119,8 @@ const SQLiteIcon = ({ size = 20 }) => (
   </svg>
 );
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+
 export default function App() {
   const [user, setUser] = useState(() => {
     try {
@@ -131,8 +133,20 @@ export default function App() {
 
   const [currentPage, setCurrentPage] = useState(() => {
     const hash = window.location.hash;
-    if (hash.startsWith('#workspace')) return 'workspace';
+    let savedUser = null;
+    try {
+      const saved = localStorage.getItem('askdb_user');
+      savedUser = saved ? JSON.parse(saved) : null;
+    } catch {
+      savedUser = null;
+    }
+
     if (hash.startsWith('#login') || hash.startsWith('#signup')) return 'auth';
+    if (hash.startsWith('#workspace')) return savedUser ? 'workspace' : 'landing';
+
+    // http://localhost:5173/ without hash or with empty hash:
+    // If authenticated, go directly to workspace; otherwise to landing
+    if (savedUser) return 'workspace';
     return 'landing';
   });
   const [authMode, setAuthMode] = useState(() => {
@@ -143,6 +157,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('Chat');
 
   useEffect(() => {
+    // If authenticated on initial load at root URL http://localhost:5173/, sync hash to #workspace
+    const initialHash = window.location.hash;
+    if (user && (initialHash === '' || initialHash === '#')) {
+      window.location.hash = '#workspace';
+    }
+
     // Check if redirected with google_user or error in URL search/hash
     const fullUrl = window.location.href;
     if (fullUrl.includes('google_user=')) {
@@ -161,10 +181,56 @@ export default function App() {
       }
     }
 
+    // Sync session with backend /api/auth/me (using HTTP-only cookie)
+    const syncBackendSession = async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/auth/me`, {
+          credentials: 'include'
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.success && data?.user) {
+            setUser(data.user);
+            localStorage.setItem('askdb_user', JSON.stringify(data.user));
+            const currentHash = window.location.hash;
+            if (currentHash === '' || currentHash === '#' || currentHash.startsWith('#workspace')) {
+              setCurrentPage('workspace');
+              if (currentHash !== '#workspace') {
+                window.location.hash = '#workspace';
+              }
+            }
+          }
+        } else if (res.status === 401) {
+          localStorage.removeItem('askdb_user');
+          setUser(null);
+          if (window.location.hash.startsWith('#workspace')) {
+            setCurrentPage('landing');
+            window.location.hash = '';
+          }
+        }
+      } catch {
+        // Fallback to local storage state if backend is offline
+      }
+    };
+    syncBackendSession();
+
     const handleHashChange = () => {
       const hash = window.location.hash;
+      let currentUser = null;
+      try {
+        const saved = localStorage.getItem('askdb_user');
+        currentUser = saved ? JSON.parse(saved) : null;
+      } catch {
+        currentUser = null;
+      }
+
       if (hash.startsWith('#workspace')) {
-        setCurrentPage('workspace');
+        if (currentUser) {
+          setCurrentPage('workspace');
+        } else {
+          setCurrentPage('landing');
+          window.location.hash = '';
+        }
       } else if (hash.startsWith('#login')) {
         setAuthMode('login');
         setCurrentPage('auth');
@@ -172,7 +238,13 @@ export default function App() {
         setAuthMode('signup');
         setCurrentPage('auth');
       } else if (hash === '' || hash === '#') {
-        setCurrentPage('landing');
+        // Root URL: http://localhost:5173/
+        if (currentUser) {
+          setCurrentPage('workspace');
+          window.location.hash = '#workspace';
+        } else {
+          setCurrentPage('landing');
+        }
       }
     };
     window.addEventListener('hashchange', handleHashChange);
@@ -199,10 +271,19 @@ export default function App() {
     window.location.hash = '#workspace';
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await fetch(`${API_URL}/api/auth/logout`, {
+        method: 'POST',
+        credentials: 'include'
+      });
+    } catch (e) {
+      console.warn('Logout request failed:', e);
+    }
     setUser(null);
     localStorage.removeItem('askdb_user');
     setCurrentPage('landing');
+    window.location.hash = '';
     window.history.pushState(null, '', window.location.pathname);
   };
 

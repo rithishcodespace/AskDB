@@ -1,0 +1,858 @@
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import {
+  Table2,
+  Key,
+  Link2,
+  Sparkles,
+  Copy,
+  Check,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  LayoutGrid,
+  Network,
+  Maximize2,
+  Download,
+  Info
+} from 'lucide-react';
+
+export const SCHEMA_TABLES = [
+  {
+    id: 'query_history',
+    name: 'query_history',
+    rows: '4,820 rows',
+    columns: [
+      { name: 'id', type: 'int4', isPk: true, isNullable: false },
+      { name: 'user_id', type: 'int4', isFk: true, fkRef: 'users.id', isNullable: false },
+      { name: 'connection_id', type: 'int4', isFk: true, fkRef: 'database_connections.id', isNullable: true },
+      { name: 'prompt', type: 'text', isNullable: false },
+      { name: 'generated_sql', type: 'text', isNullable: false },
+      { name: 'execution_time_ms', type: 'int4', isNullable: true },
+      { name: 'row_count', type: 'int4', isNullable: true },
+      { name: 'is_favorite', type: 'bool', isNullable: true },
+      { name: 'created_at', type: 'timestamptz', isNullable: true }
+    ],
+    defaultPos: { x: 30, y: 30 }
+  },
+  {
+    id: 'database_connections',
+    name: 'database_connections',
+    rows: '8 rows',
+    columns: [
+      { name: 'id', type: 'int4', isPk: true, isNullable: false },
+      { name: 'user_id', type: 'int4', isFk: true, fkRef: 'users.id', isNullable: false },
+      { name: 'name', type: 'varchar', isNullable: false },
+      { name: 'type', type: 'varchar', isNullable: false },
+      { name: 'host', type: 'varchar', isNullable: true },
+      { name: 'port', type: 'varchar', isNullable: true },
+      { name: 'database_name', type: 'varchar', isNullable: false },
+      { name: 'username', type: 'varchar', isNullable: true },
+      { name: 'password', type: 'text', isNullable: true },
+      { name: 'ssl', type: 'bool', isNullable: true },
+      { name: 'pooling', type: 'bool', isNullable: true },
+      { name: 'created_at', type: 'timestamptz', isNullable: true },
+      { name: 'updated_at', type: 'timestamptz', isNullable: true }
+    ],
+    defaultPos: { x: 360, y: 30 }
+  },
+  {
+    id: 'users',
+    name: 'users',
+    rows: '1,420 rows',
+    columns: [
+      { name: 'id', type: 'int4', isPk: true, isNullable: false },
+      { name: 'google_id', type: 'varchar', isUnique: true, isNullable: true },
+      { name: 'email', type: 'varchar', isUnique: true, isNullable: false },
+      { name: 'name', type: 'varchar', isNullable: true },
+      { name: 'picture', type: 'text', isNullable: true },
+      { name: 'created_at', type: 'timestamptz', isNullable: true },
+      { name: 'updated_at', type: 'timestamptz', isNullable: true }
+    ],
+    defaultPos: { x: 710, y: 110 }
+  },
+  {
+    id: 'orders',
+    name: 'orders',
+    rows: '14,200 rows',
+    columns: [
+      { name: 'id', type: 'int4', isPk: true, isNullable: false },
+      { name: 'customer_id', type: 'int4', isFk: true, fkRef: 'customers.id', isNullable: false },
+      { name: 'total_amount', type: 'numeric', isNullable: false },
+      { name: 'order_date', type: 'timestamptz', isNullable: true },
+      { name: 'status', type: 'varchar', isNullable: true }
+    ],
+    defaultPos: { x: 30, y: 390 }
+  },
+  {
+    id: 'customers',
+    name: 'customers',
+    rows: '6,800 rows',
+    columns: [
+      { name: 'id', type: 'int4', isPk: true, isNullable: false },
+      { name: 'company', type: 'varchar', isNullable: false },
+      { name: 'email', type: 'varchar', isUnique: true, isNullable: true },
+      { name: 'country', type: 'varchar', isNullable: false },
+      { name: 'status', type: 'varchar', isNullable: true },
+      { name: 'annual_contract_value', type: 'numeric', isNullable: true },
+      { name: 'created_at', type: 'timestamptz', isNullable: true }
+    ],
+    defaultPos: { x: 360, y: 460 }
+  },
+  {
+    id: 'sales',
+    name: 'sales',
+    rows: '28,450 rows',
+    columns: [
+      { name: 'id', type: 'int4', isPk: true, isNullable: false },
+      { name: 'employee_id', type: 'int4', isFk: true, fkRef: 'employees.id', isNullable: true },
+      { name: 'customer_id', type: 'int4', isFk: true, fkRef: 'customers.id', isNullable: true },
+      { name: 'amount', type: 'numeric', isNullable: false },
+      { name: 'region', type: 'varchar', isNullable: false },
+      { name: 'created_at', type: 'timestamptz', isNullable: true }
+    ],
+    defaultPos: { x: 30, y: 610 }
+  },
+  {
+    id: 'employees',
+    name: 'employees',
+    rows: '1,240 rows',
+    columns: [
+      { name: 'id', type: 'int4', isPk: true, isNullable: false },
+      { name: 'name', type: 'varchar', isNullable: false },
+      { name: 'department', type: 'varchar', isFk: true, fkRef: 'departments.department_name', isNullable: true },
+      { name: 'salary', type: 'numeric', isNullable: false },
+      { name: 'hire_date', type: 'date', isNullable: false },
+      { name: 'years_experience', type: 'numeric', isNullable: true },
+      { name: 'location', type: 'varchar', isNullable: true }
+    ],
+    defaultPos: { x: 360, y: 770 }
+  },
+  {
+    id: 'departments',
+    name: 'departments',
+    rows: '12 rows',
+    columns: [
+      { name: 'id', type: 'int4', isPk: true, isNullable: false },
+      { name: 'department_name', type: 'varchar', isUnique: true, isNullable: false },
+      { name: 'budget', type: 'int8', isNullable: false },
+      { name: 'head_id', type: 'int4', isNullable: true }
+    ],
+    defaultPos: { x: 710, y: 770 }
+  },
+  {
+    id: 'support_tickets',
+    name: 'support_tickets',
+    rows: '3,120 rows',
+    columns: [
+      { name: 'id', type: 'int4', isPk: true, isNullable: false },
+      { name: 'customer_id', type: 'int4', isFk: true, fkRef: 'customers.id', isNullable: false },
+      { name: 'priority', type: 'varchar', isNullable: true },
+      { name: 'status', type: 'varchar', isNullable: true },
+      { name: 'resolution_time_hrs', type: 'numeric', isNullable: true },
+      { name: 'created_at', type: 'timestamptz', isNullable: true }
+    ],
+    defaultPos: { x: 30, y: 880 }
+  }
+];
+
+export const SCHEMA_RELATIONSHIPS = [
+  { id: 'rel-1', fromTable: 'query_history', fromCol: 'user_id', toTable: 'users', toCol: 'id' },
+  { id: 'rel-2', fromTable: 'query_history', fromCol: 'connection_id', toTable: 'database_connections', toCol: 'id' },
+  { id: 'rel-3', fromTable: 'database_connections', fromCol: 'user_id', toTable: 'users', toCol: 'id' },
+  { id: 'rel-4', fromTable: 'orders', fromCol: 'customer_id', toTable: 'customers', toCol: 'id' },
+  { id: 'rel-5', fromTable: 'sales', fromCol: 'customer_id', toTable: 'customers', toCol: 'id' },
+  { id: 'rel-6', fromTable: 'sales', fromCol: 'employee_id', toTable: 'employees', toCol: 'id' },
+  { id: 'rel-7', fromTable: 'support_tickets', fromCol: 'customer_id', toTable: 'customers', toCol: 'id' },
+  { id: 'rel-8', fromTable: 'employees', fromCol: 'department', toTable: 'departments', toCol: 'department_name' }
+];
+
+const CARD_WIDTH = 250;
+const HEADER_HEIGHT = 44;
+const ROW_HEIGHT = 27;
+
+export default function SchemaVisualizer({ connectedDb }) {
+  const [viewMode, setViewMode] = useState('diagram'); // 'diagram' | 'grid'
+  const [positions, setPositions] = useState(() => {
+    const initial = {};
+    SCHEMA_TABLES.forEach(t => {
+      initial[t.id] = { ...t.defaultPos };
+    });
+    return initial;
+  });
+
+  const [hoveredTable, setHoveredTable] = useState(null);
+  const [hoveredRel, setHoveredRel] = useState(null);
+  const [copiedSql, setCopiedSql] = useState(false);
+
+  // Pan & Zoom state
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 40, y: 20 });
+  const [isPanning, setIsPanning] = useState(false);
+  const panStartRef = useRef({ x: 0, y: 0 });
+
+  // Dragging node state
+  const [draggingNode, setDraggingNode] = useState(null);
+  const dragStartRef = useRef({ x: 0, y: 0, nodeX: 0, nodeY: 0 });
+
+  const containerRef = useRef(null);
+
+  // Reset to auto layout
+  const handleAutoLayout = () => {
+    const reset = {};
+    SCHEMA_TABLES.forEach(t => {
+      reset[t.id] = { ...t.defaultPos };
+    });
+    setPositions(reset);
+    setPan({ x: 40, y: 20 });
+    setZoom(1);
+  };
+
+  // Zoom helpers
+  const handleZoomIn = () => setZoom(z => Math.min(1.8, +(z + 0.15).toFixed(2)));
+  const handleZoomOut = () => setZoom(z => Math.max(0.45, +(z - 0.15).toFixed(2)));
+  const handleResetZoom = () => {
+    setZoom(1);
+    setPan({ x: 40, y: 20 });
+  };
+
+  // Copy Schema SQL
+  const handleCopySql = () => {
+    const sql = `-- AskDB Database Schema
+CREATE TABLE users (
+  id SERIAL PRIMARY KEY,
+  google_id VARCHAR(255) UNIQUE,
+  email VARCHAR(255) UNIQUE NOT NULL,
+  name VARCHAR(255),
+  picture TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE database_connections (
+  id SERIAL PRIMARY KEY,
+  user_id INT REFERENCES users(id) ON DELETE CASCADE,
+  name VARCHAR(255) NOT NULL,
+  type VARCHAR(50) NOT NULL,
+  host VARCHAR(255),
+  port VARCHAR(20),
+  database_name VARCHAR(255) NOT NULL,
+  username VARCHAR(255),
+  password TEXT,
+  ssl BOOLEAN DEFAULT TRUE,
+  pooling BOOLEAN DEFAULT TRUE
+);
+
+CREATE TABLE query_history (
+  id SERIAL PRIMARY KEY,
+  user_id INT REFERENCES users(id) ON DELETE CASCADE,
+  connection_id INT REFERENCES database_connections(id) ON DELETE SET NULL,
+  prompt TEXT NOT NULL,
+  generated_sql TEXT NOT NULL,
+  execution_time_ms INT,
+  row_count INT,
+  is_favorite BOOLEAN DEFAULT FALSE
+);
+
+CREATE TABLE departments (
+  id SERIAL PRIMARY KEY,
+  department_name VARCHAR(100) NOT NULL UNIQUE,
+  budget BIGINT NOT NULL DEFAULT 0,
+  head_id INT
+);
+
+CREATE TABLE employees (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  department VARCHAR(100) REFERENCES departments(department_name),
+  salary DECIMAL(10, 2) NOT NULL,
+  hire_date DATE NOT NULL,
+  years_experience DECIMAL(4, 1),
+  location VARCHAR(100)
+);
+
+CREATE TABLE customers (
+  id SERIAL PRIMARY KEY,
+  company VARCHAR(255) NOT NULL,
+  email VARCHAR(255) UNIQUE,
+  country VARCHAR(60) NOT NULL,
+  status VARCHAR(50) DEFAULT 'active',
+  annual_contract_value DECIMAL(12, 2)
+);
+
+CREATE TABLE orders (
+  id SERIAL PRIMARY KEY,
+  customer_id INT REFERENCES customers(id) ON DELETE CASCADE,
+  total_amount DECIMAL(12, 2) NOT NULL,
+  order_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  status VARCHAR(50)
+);
+
+CREATE TABLE sales (
+  id SERIAL PRIMARY KEY,
+  employee_id INT REFERENCES employees(id),
+  customer_id INT REFERENCES customers(id),
+  amount DECIMAL(12, 2) NOT NULL,
+  region VARCHAR(50) NOT NULL
+);
+
+CREATE TABLE support_tickets (
+  id SERIAL PRIMARY KEY,
+  customer_id INT REFERENCES customers(id) ON DELETE CASCADE,
+  priority VARCHAR(20),
+  status VARCHAR(20),
+  resolution_time_hrs DECIMAL(6, 2)
+);`;
+
+    navigator.clipboard.writeText(sql);
+    setCopiedSql(true);
+    setTimeout(() => setCopiedSql(false), 2000);
+  };
+
+  // Node Drag handlers
+  const handleNodeMouseDown = (e, tableId) => {
+    e.stopPropagation();
+    const current = positions[tableId] || { x: 0, y: 0 };
+    setDraggingNode(tableId);
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      nodeX: current.x,
+      nodeY: current.y
+    };
+  };
+
+  // Canvas Pan handlers
+  const handleCanvasMouseDown = (e) => {
+    // Only drag with left click and not on a button
+    if (e.button !== 0) return;
+    setIsPanning(true);
+    panStartRef.current = {
+      x: e.clientX - pan.x,
+      y: e.clientY - pan.y
+    };
+  };
+
+  const handleMouseMove = useCallback((e) => {
+    if (draggingNode) {
+      const dx = (e.clientX - dragStartRef.current.x) / zoom;
+      const dy = (e.clientY - dragStartRef.current.y) / zoom;
+      setPositions(prev => ({
+        ...prev,
+        [draggingNode]: {
+          x: Math.round(dragStartRef.current.nodeX + dx),
+          y: Math.round(dragStartRef.current.nodeY + dy)
+        }
+      }));
+    } else if (isPanning) {
+      setPan({
+        x: e.clientX - panStartRef.current.x,
+        y: e.clientY - panStartRef.current.y
+      });
+    }
+  }, [draggingNode, isPanning, zoom]);
+
+  const handleMouseUp = useCallback(() => {
+    if (draggingNode) setDraggingNode(null);
+    if (isPanning) setIsPanning(false);
+  }, [draggingNode, isPanning]);
+
+  useEffect(() => {
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [handleMouseMove, handleMouseUp]);
+
+  // Wheel zoom handler
+  const handleWheel = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      e.preventDefault();
+      const zoomDelta = e.deltaY > 0 ? -0.08 : 0.08;
+      setZoom(z => Math.min(1.8, Math.max(0.45, +(z + zoomDelta).toFixed(2))));
+    } else {
+      // Pan with trackpad
+      setPan(p => ({
+        x: p.x - e.deltaX,
+        y: p.y - e.deltaY
+      }));
+    }
+  };
+
+  // Helper to calculate relationship anchor point
+  const getColAnchor = (tableId, colName, isTarget = false, otherTableId = null) => {
+    const table = SCHEMA_TABLES.find(t => t.id === tableId);
+    const pos = positions[tableId] || { x: 0, y: 0 };
+    if (!table) return { x: pos.x, y: pos.y };
+
+    const colIdx = table.columns.findIndex(c => c.name === colName);
+    const validIdx = colIdx >= 0 ? colIdx : 0;
+    const y = pos.y + HEADER_HEIGHT + validIdx * ROW_HEIGHT + ROW_HEIGHT / 2;
+
+    const otherPos = otherTableId ? (positions[otherTableId] || { x: 0, y: 0 }) : null;
+    let attachRight = true;
+    if (otherPos) {
+      // If target is to the left of source, attach to left side of source and right side of target
+      if (isTarget) {
+        attachRight = otherPos.x > pos.x + CARD_WIDTH;
+      } else {
+        attachRight = otherPos.x >= pos.x;
+      }
+    }
+
+    const x = attachRight ? pos.x + CARD_WIDTH : pos.x;
+    return { x, y, attachRight };
+  };
+
+  // Calculate canvas bounding box for minimap
+  const allX = Object.values(positions).map(p => p.x);
+  const allY = Object.values(positions).map(p => p.y);
+  const minCanvasX = Math.min(0, ...allX) - 40;
+  const maxCanvasX = Math.max(1050, ...allX) + CARD_WIDTH + 60;
+  const minCanvasY = Math.min(0, ...allY) - 40;
+  const maxCanvasY = Math.max(1050, ...allY) + 400;
+  const boundsWidth = maxCanvasX - minCanvasX;
+  const boundsHeight = maxCanvasY - minCanvasY;
+
+  return (
+    <div className="w-full flex flex-col h-[calc(100vh-140px)] min-h-[640px] select-none">
+      
+      {/* ------------------------------------------------------------- */}
+      {/* TOP CONTROLS & TOOLBAR                                        */}
+      {/* ------------------------------------------------------------- */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4 shrink-0 px-1">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-[22px] font-extrabold tracking-tight text-slate-900 leading-none">
+              Schema Explorer
+            </h2>
+            <span className="text-[11px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200/70">
+              {SCHEMA_TABLES.length} Tables
+            </span>
+          </div>
+          <p className="text-[13px] text-slate-500 mt-1">
+            {connectedDb
+              ? `Visualizing database schema for ${connectedDb.name || 'AskDB'} (${connectedDb.type || 'PostgreSQL'})`
+              : 'Interactive database entity-relationship visualizer.'}
+          </p>
+        </div>
+
+        {/* Toolbar actions */}
+        <div className="flex items-center gap-2">
+          {/* View mode toggle */}
+          <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setViewMode('diagram')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[12px] font-bold transition-all cursor-pointer ${
+                viewMode === 'diagram'
+                  ? 'bg-white text-purple-700 shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Network size={14} />
+              <span>Visualizer</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[12px] font-bold transition-all cursor-pointer ${
+                viewMode === 'grid'
+                  ? 'bg-white text-purple-700 shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid size={14} />
+              <span>Grid</span>
+            </button>
+          </div>
+
+          {/* Copy SQL button */}
+          <button
+            type="button"
+            onClick={handleCopySql}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
+          >
+            {copiedSql ? (
+              <>
+                <Check size={14} className="text-emerald-600" />
+                <span className="text-emerald-700 font-bold">Copied SQL</span>
+              </>
+            ) : (
+              <>
+                <Copy size={14} className="text-slate-500" />
+                <span>Copy as SQL</span>
+              </>
+            )}
+          </button>
+
+          {/* Auto layout button */}
+          {viewMode === 'diagram' && (
+            <button
+              type="button"
+              onClick={handleAutoLayout}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
+              title="Reset table positions and alignment"
+            >
+              <RotateCcw size={13} className="text-slate-500" />
+              <span>Auto Layout</span>
+            </button>
+          )}
+
+          {/* Zoom controls */}
+          {viewMode === 'diagram' && (
+            <div className="hidden sm:inline-flex items-center rounded-xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
+              <button
+                type="button"
+                onClick={handleZoomOut}
+                className="px-2.5 py-1.5 hover:bg-slate-50 text-slate-600 border-r border-slate-100 cursor-pointer"
+                title="Zoom Out"
+              >
+                <ZoomOut size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={handleResetZoom}
+                className="px-2.5 py-1.5 hover:bg-slate-50 text-[11.5px] font-mono font-bold text-slate-700 cursor-pointer"
+                title="Reset Zoom"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={handleZoomIn}
+                className="px-2.5 py-1.5 hover:bg-slate-50 text-slate-600 border-l border-slate-100 cursor-pointer"
+                title="Zoom In"
+              >
+                <ZoomIn size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ------------------------------------------------------------- */}
+      {/* VIEW A: INTERACTIVE VISUALIZER CANVAS (SUPABASE ER DIAGRAM)    */}
+      {/* ------------------------------------------------------------- */}
+      {viewMode === 'diagram' ? (
+        <div
+          ref={containerRef}
+          onMouseDown={handleCanvasMouseDown}
+          onWheel={handleWheel}
+          className={`relative flex-1 w-full rounded-2xl border border-slate-200/90 overflow-hidden bg-slate-50/70 ${
+            isPanning ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
+          style={{
+            backgroundImage: `radial-gradient(#cbd5e1 1.2px, transparent 1.2px)`,
+            backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
+            backgroundPosition: `${pan.x}px ${pan.y}px`
+          }}
+        >
+          {/* Draggable & Scalable World Layer */}
+          <div
+            className="absolute top-0 left-0 w-full h-full origin-top-left pointer-events-none"
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
+            }}
+          >
+            {/* SVG Relationship Connector Lines */}
+            <svg
+              className="absolute top-0 left-0 overflow-visible pointer-events-none"
+              style={{ width: boundsWidth, height: boundsHeight }}
+            >
+              <defs>
+                <linearGradient id="activeRelGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#a855f7" />
+                  <stop offset="100%" stopColor="#6366f1" />
+                </linearGradient>
+                <filter id="lineGlow" x="-20%" y="-20%" width="140%" height="140%">
+                  <feDropShadow dx="0" dy="1" stdDeviation="2" floodColor="#9333ea" floodOpacity="0.25" />
+                </filter>
+              </defs>
+
+              {SCHEMA_RELATIONSHIPS.map((rel) => {
+                const sourceAnchor = getColAnchor(rel.fromTable, rel.fromCol, false, rel.toTable);
+                const targetAnchor = getColAnchor(rel.toTable, rel.toCol, true, rel.fromTable);
+
+                const x1 = sourceAnchor.x;
+                const y1 = sourceAnchor.y;
+                const x2 = targetAnchor.x;
+                const y2 = targetAnchor.y;
+
+                // Determine curvature
+                const dx = Math.abs(x2 - x1);
+                const cxOffset = Math.max(45, dx * 0.45);
+                const cx1 = sourceAnchor.attachRight ? x1 + cxOffset : x1 - cxOffset;
+                const cx2 = targetAnchor.attachRight ? x2 + cxOffset : x2 - cxOffset;
+                const pathData = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`;
+
+                const isConnected =
+                  hoveredTable === rel.fromTable ||
+                  hoveredTable === rel.toTable ||
+                  hoveredRel === rel.id;
+
+                return (
+                  <g
+                    key={rel.id}
+                    className="pointer-events-auto cursor-pointer transition-opacity"
+                    onMouseEnter={() => setHoveredRel(rel.id)}
+                    onMouseLeave={() => setHoveredRel(null)}
+                  >
+                    {/* Wider invisible hit area for easy hover */}
+                    <path
+                      d={pathData}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth="16"
+                    />
+
+                    {/* Visible line */}
+                    <path
+                      d={pathData}
+                      fill="none"
+                      stroke={isConnected ? 'url(#activeRelGrad)' : '#cbd5e1'}
+                      strokeWidth={isConnected ? '2.5' : '1.8'}
+                      strokeDasharray={isConnected ? 'none' : '4 3'}
+                      filter={isConnected ? 'url(#lineGlow)' : undefined}
+                      className="transition-all duration-200"
+                    />
+
+                    {/* Source anchor dot */}
+                    <circle
+                      cx={x1}
+                      cy={y1}
+                      r={isConnected ? 4 : 3}
+                      fill={isConnected ? '#a855f7' : '#94a3b8'}
+                      stroke="#ffffff"
+                      strokeWidth="1.5"
+                    />
+
+                    {/* Target anchor dot */}
+                    <circle
+                      cx={x2}
+                      cy={y2}
+                      r={isConnected ? 4 : 3}
+                      fill={isConnected ? '#6366f1' : '#94a3b8'}
+                      stroke="#ffffff"
+                      strokeWidth="1.5"
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* Table Nodes */}
+            {SCHEMA_TABLES.map((table) => {
+              const pos = positions[table.id] || { x: 0, y: 0 };
+              const isHovered = hoveredTable === table.id;
+              const isConnectedToHover =
+                hoveredTable &&
+                SCHEMA_RELATIONSHIPS.some(
+                  r =>
+                    (r.fromTable === hoveredTable && r.toTable === table.id) ||
+                    (r.toTable === hoveredTable && r.fromTable === table.id)
+                );
+
+              const isRelHovered =
+                hoveredRel &&
+                SCHEMA_RELATIONSHIPS.some(
+                  r => r.id === hoveredRel && (r.fromTable === table.id || r.toTable === table.id)
+                );
+
+              const isHighlighted = isHovered || isConnectedToHover || isRelHovered;
+
+              return (
+                <div
+                  key={table.id}
+                  style={{
+                    transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
+                    width: `${CARD_WIDTH}px`
+                  }}
+                  onMouseEnter={() => setHoveredTable(table.id)}
+                  onMouseLeave={() => setHoveredTable(null)}
+                  className={`absolute top-0 left-0 rounded-2xl bg-white transition-all duration-150 pointer-events-auto ${
+                    isHighlighted
+                      ? 'border-2 border-purple-500 shadow-lg ring-4 ring-purple-100/60 z-20'
+                      : 'border border-slate-200/90 shadow-2xs hover:shadow-md z-10'
+                  }`}
+                >
+                  {/* Table Card Header (Draggable Handle) */}
+                  <div
+                    onMouseDown={(e) => handleNodeMouseDown(e, table.id)}
+                    className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-100 cursor-move bg-slate-50/60 hover:bg-purple-50/40 rounded-t-2xl transition-colors"
+                  >
+                    <div className="flex items-center gap-2 overflow-hidden">
+                      <Table2 size={15} className="text-purple-600 shrink-0" />
+                      <span className="font-bold text-[13px] text-slate-900 truncate">
+                        {table.name}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-semibold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full shrink-0">
+                      {table.rows}
+                    </span>
+                  </div>
+
+                  {/* Table Column Rows */}
+                  <div className="py-1 px-1">
+                    {table.columns.map((col, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between text-[11.5px] px-2.5 py-1 rounded-md hover:bg-slate-50 transition-colors"
+                      >
+                        <div className="flex items-center gap-2 truncate pr-2">
+                          {/* Column Attribute Icon */}
+                          {col.isPk ? (
+                            <Key size={11} className="text-amber-500 shrink-0" title="Primary Key" />
+                          ) : col.isFk ? (
+                            <Link2 size={11} className="text-purple-500 shrink-0" title={`Foreign Key: ${col.fkRef}`} />
+                          ) : col.isUnique ? (
+                            <Sparkles size={11} className="text-indigo-400 shrink-0" title="Unique Constraint" />
+                          ) : !col.isNullable ? (
+                            <span
+                              className="w-1.5 h-1.5 rotate-45 bg-slate-400 rounded-[0.5px] shrink-0"
+                              title="Non-Nullable"
+                            />
+                          ) : (
+                            <span
+                              className="w-1.5 h-1.5 rotate-45 border border-slate-300 rounded-[0.5px] shrink-0"
+                              title="Nullable"
+                            />
+                          )}
+
+                          <span className="font-mono text-slate-700 truncate font-medium">
+                            {col.name}
+                          </span>
+                        </div>
+
+                        <span className="font-mono text-[10.5px] text-slate-400 shrink-0">
+                          {col.type}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* --------------------------------------------------------- */}
+          {/* BOTTOM-LEFT: LEGEND                                       */}
+          {/* --------------------------------------------------------- */}
+          <div className="absolute bottom-3 left-3 z-30 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl px-3 py-1.5 shadow-sm text-[11px] text-slate-600 flex items-center gap-4">
+            <div className="flex items-center gap-1.5">
+              <Key size={12} className="text-amber-500" />
+              <span>Primary Key</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Link2 size={12} className="text-purple-500" />
+              <span>Foreign Key</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Sparkles size={12} className="text-indigo-400" />
+              <span>Unique</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rotate-45 bg-slate-400 rounded-[0.5px]" />
+              <span>Non-Nullable</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rotate-45 border border-slate-300 rounded-[0.5px]" />
+              <span>Nullable</span>
+            </div>
+          </div>
+
+          {/* --------------------------------------------------------- */}
+          {/* BOTTOM-RIGHT: MINIMAP (Matching Supabase's Visualizer)    */}
+          {/* --------------------------------------------------------- */}
+          <div className="hidden sm:block absolute bottom-3 right-3 z-30 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl p-2 shadow-sm w-[150px] h-[100px] overflow-hidden">
+            <div className="relative w-full h-full bg-slate-100/60 rounded border border-slate-200/50">
+              {/* Scaled node representations */}
+              {SCHEMA_TABLES.map(table => {
+                const pos = positions[table.id] || { x: 0, y: 0 };
+                const scaleX = 135 / boundsWidth;
+                const scaleY = 85 / boundsHeight;
+                const miniX = (pos.x - minCanvasX) * scaleX;
+                const miniY = (pos.y - minCanvasY) * scaleY;
+                const miniW = CARD_WIDTH * scaleX;
+                const miniH = (HEADER_HEIGHT + table.columns.length * ROW_HEIGHT) * scaleY;
+
+                return (
+                  <div
+                    key={table.id}
+                    className={`absolute rounded-[1px] transition-colors ${
+                      hoveredTable === table.id ? 'bg-purple-600' : 'bg-slate-400'
+                    }`}
+                    style={{
+                      left: `${miniX}px`,
+                      top: `${miniY}px`,
+                      width: `${Math.max(4, miniW)}px`,
+                      height: `${Math.max(4, miniH)}px`
+                    }}
+                  />
+                );
+              })}
+
+              {/* Viewport indicator rectangle */}
+              <div
+                className="absolute border border-purple-500 bg-purple-500/10 rounded-[1px] pointer-events-none"
+                style={{
+                  left: `${Math.max(0, (-pan.x / zoom - minCanvasX) * (135 / boundsWidth))}px`,
+                  top: `${Math.max(0, (-pan.y / zoom - minCanvasY) * (85 / boundsHeight))}px`,
+                  width: `${Math.min(135, (800 / zoom) * (135 / boundsWidth))}px`,
+                  height: `${Math.min(85, (550 / zoom) * (85 / boundsHeight))}px`
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* ------------------------------------------------------------- */
+        /* VIEW B: CLASSIC CARD GRID VIEW                                */
+        /* ------------------------------------------------------------- */
+        <div className="flex-1 overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-8">
+            {SCHEMA_TABLES.map((tbl, idx) => (
+              <div
+                key={idx}
+                className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs hover:shadow-md transition-shadow"
+              >
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div className="flex items-center gap-2">
+                    <Table2 size={16} className="text-purple-600" />
+                    <span className="font-bold text-[14px] text-slate-900">{tbl.name}</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
+                    {tbl.rows}
+                  </span>
+                </div>
+
+                <div className="mt-3 space-y-1">
+                  {tbl.columns.map((col, cIdx) => (
+                    <div
+                      key={cIdx}
+                      className="flex items-center justify-between text-[12px] py-1 px-2 rounded-lg hover:bg-slate-50 transition-colors"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        {col.isPk ? (
+                          <Key size={12} className="text-amber-500 shrink-0" />
+                        ) : col.isFk ? (
+                          <Link2 size={12} className="text-purple-500 shrink-0" />
+                        ) : (
+                          <span className="w-3" />
+                        )}
+                        <span className="font-mono text-slate-800">{col.name}</span>
+                      </div>
+                      <span className="font-mono text-[11px] text-slate-400">{col.type}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
