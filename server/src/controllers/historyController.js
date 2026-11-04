@@ -90,7 +90,21 @@ const getQueryHistory = async (req, res, next) => {
 
       // Determine rows array of arrays for direct table rendering
       let rows = [];
-      if (Array.isArray(row.result_preview)) {
+      let textResult = null;
+
+      if (typeof row.result_preview === "string") {
+        textResult = row.result_preview;
+      } else if (
+        row.result_preview &&
+        typeof row.result_preview === "object" &&
+        !Array.isArray(row.result_preview)
+      ) {
+        if (row.result_preview.text || row.result_preview.message) {
+          textResult = String(row.result_preview.text || row.result_preview.message);
+        } else {
+          textResult = JSON.stringify(row.result_preview, null, 2);
+        }
+      } else if (Array.isArray(row.result_preview)) {
         if (row.result_preview.length > 0 && Array.isArray(row.result_preview[0])) {
           rows = row.result_preview;
         } else {
@@ -132,6 +146,8 @@ const getQueryHistory = async (req, res, next) => {
         resultPreview: row.result_preview,
         result_preview: row.result_preview,
         rows,
+        textResult,
+        text_result: textResult,
         isFavorite: row.is_favorite,
         is_favorite: row.is_favorite,
         createdAt: row.created_at,
