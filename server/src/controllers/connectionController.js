@@ -175,12 +175,13 @@ const createConnection = async (req, res, next) => {
 
 const getMyConnections = async (req, res, next) => {
   try {
-    const userId = req.user?.id;
+    let rawUserId = req.user?.id || req.headers["x-user-id"] || req.query.userId;
+    let userId = rawUserId ? parseInt(rawUserId, 10) : null;
 
     let query = "SELECT id, user_id, name, type, host, port, database_name, username, password, ssl, pooling, created_at, updated_at FROM public.database_connections ORDER BY id DESC";
     let params = [];
 
-    if (userId) {
+    if (userId && !isNaN(userId)) {
       query = "SELECT id, user_id, name, type, host, port, database_name, username, password, ssl, pooling, created_at, updated_at FROM public.database_connections WHERE user_id = $1 ORDER BY id DESC";
       params = [userId];
     }

@@ -99,6 +99,8 @@ const DbDiscsIcon = ({ size = 18 }) => (
   </svg>
 );
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+
 export default function WorkspacePage({ user, onLogout }) {
   const reduxUser = useSelector((state) => state.auth?.user);
   const activeUser = reduxUser || user;
@@ -266,8 +268,13 @@ export default function WorkspacePage({ user, onLogout }) {
   const fetchConnections = async () => {
     setConnectionsLoading(true);
     try {
-      const res = await fetch('/api/connections/my_connections', {
-        credentials: 'include'
+      const headers = {};
+      if (activeUser?.id) {
+        headers['x-user-id'] = String(activeUser.id);
+      }
+      const res = await fetch(`${API_URL}/api/connections/my_connections`, {
+        credentials: 'include',
+        headers
       });
       if (res.ok) {
         const data = await res.json();
@@ -282,7 +289,7 @@ export default function WorkspacePage({ user, onLogout }) {
 
   useEffect(() => {
     fetchConnections();
-  }, [activeTab]);
+  }, [activeTab, activeUser?.id]);
 
   // Extract individual parameters from connection string
   const parseConnectionString = (rawUri) => {
@@ -423,26 +430,77 @@ export default function WorkspacePage({ user, onLogout }) {
     return '';
   };
 
-  const handleConnectConnection = (conn) => {
-    setConnectedDb({
-      name: conn.dbName || conn.name,
+  const handleConnectConnection = async (conn) => {
+    if (!conn) return;
+    const targetId = conn.dbId || String(conn.id).replace(/^conn-/, '');
+    let activeData = {
+      ...conn,
+      name: conn.name || conn.database || conn.dbName,
       type: conn.type,
-      host: conn.host,
-      tables: 14,
+      host: conn.host || 'localhost',
+      tables: conn.type === 'SQLite' ? 8 : 14,
       rows: '42,850'
-    });
+    };
+
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
+      const res = await fetch(`${API_URL}/api/connections/${targetId}/connect`, {
+        method: 'POST',
+        headers,
+        credentials: 'include'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.connection) {
+          activeData = {
+            ...activeData,
+            ...data.connection,
+            name: data.connection.name || activeData.name
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('API connect error:', err);
+    }
+
+    setConnectedDb(activeData);
     setSelectedConnection(null);
     setShowCreateModal(false);
     setNotifications(prev => [
       {
         id: Date.now(),
-        title: `Connected to ${conn.dbName || conn.name} (${conn.type})`,
+        title: `Connected to ${activeData.name} (${activeData.type})`,
         desc: 'Connection active. Ready to run plain English queries.',
         time: 'Just now',
         unread: true
       },
       ...prev
     ]);
+  };
+
+  const handleDeleteConnection = async (conn) => {
+    if (!conn) return;
+    const targetId = conn.dbId || String(conn.id).replace(/^conn-/, '');
+    try {
+      const headers = {};
+      if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
+      const res = await fetch(`${API_URL}/api/connections/${targetId}`, {
+        method: 'DELETE',
+        headers,
+        credentials: 'include'
+      });
+      if (res.ok) {
+        setConnections(prev => prev.filter(c => c.id !== conn.id && c.dbId !== conn.dbId));
+        if (connectedDb && (connectedDb.id === conn.id || connectedDb.dbId === conn.dbId || connectedDb.name === conn.name)) {
+          setConnectedDb(null);
+        }
+        setSelectedConnection(null);
+        await fetchConnections();
+      }
+    } catch (err) {
+      console.error('Failed to delete connection via API:', err);
+    }
   };
 
   const handleCreateSubmit = async (e) => {
@@ -558,9 +616,11 @@ export default function WorkspacePage({ user, onLogout }) {
     }
 
     try {
-      const res = await fetch('/api/connections', {
+      const headers = { 'Content-Type': 'application/json' };
+      if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
+      const res = await fetch(`${API_URL}/api/connections`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         credentials: 'include',
         body: JSON.stringify(payload)
       });
@@ -581,7 +641,7 @@ export default function WorkspacePage({ user, onLogout }) {
       console.warn('API create connection error:', err);
     }
 
-    setConnections(prev => [finalConn, ...prev.filter(c => c.id !== finalConn.id)]);
+    await fetchConnections();
     handleConnectConnection(finalConn);
     setConnectionName('');
     setCreateUri('');
@@ -981,9 +1041,10 @@ export default function WorkspacePage({ user, onLogout }) {
     let latency = '14ms';
 
     try {
-      const res = await fetch('/api/chat/query', {
+      const res = await fetch(`${API_URL}/api/chat/query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           prompt: text,
           connectionId: connectedDb?.id || null
@@ -1743,91 +1804,114 @@ export default function WorkspacePage({ user, onLogout }) {
                 </button>
               </div>
 
-              {/* Connections Grid: 1 col on mobile, 2 cols on tablet, 3 cols on desktop */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
-                {connections
-                  .filter(c => 
-                    (c.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
-                    (c.database || c.database_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-                    (c.type || '').toLowerCase().includes(searchQuery.toLowerCase())
-                  )
-                  .map((conn) => {
-                    const isCurrent = connectedDb && (connectedDb.name === conn.dbName || connectedDb.name === conn.name);
-                    return (
-                      <div
-                        key={conn.id}
-                        onClick={() => handleOpenDetails(conn)}
-                        className={`group flex items-center justify-between p-5 rounded-2xl border transition-all cursor-pointer ${
-                          isCurrent
-                            ? 'border-emerald-300 bg-emerald-50/20 shadow-xs hover:border-emerald-400'
-                            : 'border-slate-200/90 bg-white hover:border-indigo-300 hover:shadow-md'
-                        }`}
-                      >
-                        <div className="flex items-center gap-4 min-w-0">
-                          {/* Engine Icon */}
-                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/70 shadow-2xs group-hover:scale-105 transition-transform">
-                            {conn.type === 'PostgreSQL' && (
-                              <img src={postgresLogo} alt="PostgreSQL" className="h-7 w-7 object-contain" />
-                            )}
-                            {conn.type === 'MySQL' && (
-                              <img src={mysqlLogo} alt="MySQL" className="h-7 w-7 object-contain" />
-                            )}
-                            {conn.type === 'SQLite' && (
-                              <SQLiteIcon size={26} />
-                            )}
-                          </div>
+              {/* Connections Content: Loading, Empty, or Active Grid */}
+              {connectionsLoading && connections.length === 0 ? (
+                <div className="py-20 flex flex-col items-center justify-center">
+                  <div className="h-8 w-8 animate-spin rounded-full border-3 border-purple-600 border-t-transparent mb-3" />
+                  <p className="text-[14px] text-slate-500 font-medium">Loading your database connections...</p>
+                </div>
+              ) : connections.length === 0 ? (
+                <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-3xl bg-slate-50/50 p-8 max-w-xl mx-auto mt-16 sm:mt-24 mb-16 shadow-2xs">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-purple-50 text-purple-600 mx-auto mb-4 border border-purple-100 shadow-2xs">
+                    <DbDiscsIcon size={26} />
+                  </div>
+                  <h3 className="text-[17px] font-bold text-slate-900">No database connections yet</h3>
+                  <p className="text-[13.5px] text-slate-500 mt-1.5 max-w-md mx-auto leading-relaxed">
+                    Connect your PostgreSQL, MySQL, or SQLite database to start querying your data in plain English.
+                  </p>
+                  <button
+                    onClick={() => {
+                      setCreateError('');
+                      setShowCreateModal(true);
+                    }}
+                    className="mt-5 inline-flex items-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2.5 text-[14px] font-semibold text-white shadow-xs hover:shadow transition-all cursor-pointer"
+                  >
+                    <Plus size={16} strokeWidth={2.4} />
+                    <span>Add Your First Connection</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Connections Grid: 1 col on mobile, 2 cols on tablet, 3 cols on desktop */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
+                    {connections
+                      .filter(c => 
+                        (c.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
+                        (c.database || c.database_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                        (c.type || '').toLowerCase().includes(searchQuery.toLowerCase())
+                      )
+                      .map((conn) => {
+                        const isCurrent = connectedDb && (connectedDb.name === conn.dbName || connectedDb.name === conn.name || connectedDb.id === conn.id);
+                        return (
+                          <div
+                            key={conn.id}
+                            onClick={() => handleOpenDetails(conn)}
+                            className={`group flex items-center justify-between p-5 rounded-2xl border transition-all cursor-pointer ${
+                              isCurrent
+                                ? 'border-emerald-300 bg-emerald-50/20 shadow-xs hover:border-emerald-400'
+                                : 'border-slate-200/90 bg-white hover:border-indigo-300 hover:shadow-md'
+                            }`}
+                          >
+                            <div className="flex items-center gap-4 min-w-0">
+                              {/* Engine Icon */}
+                              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/70 shadow-2xs group-hover:scale-105 transition-transform">
+                                {conn.type === 'PostgreSQL' && (
+                                  <img src={postgresLogo} alt="PostgreSQL" className="h-7 w-7 object-contain" />
+                                )}
+                                {conn.type === 'MySQL' && (
+                                  <img src={mysqlLogo} alt="MySQL" className="h-7 w-7 object-contain" />
+                                )}
+                                {conn.type === 'SQLite' && (
+                                  <SQLiteIcon size={26} />
+                                )}
+                              </div>
 
-                          {/* Info Text */}
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <h4 className="text-[15px] font-bold text-slate-900 group-hover:text-indigo-600 transition-colors truncate">
-                                {conn.name || conn.database_name || conn.database}
-                              </h4>
+                              {/* Info Text */}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <h4 className="text-[15px] font-bold text-slate-900 group-hover:text-indigo-600 transition-colors truncate">
+                                    {conn.name || conn.database_name || conn.database}
+                                  </h4>
+                                </div>
+                                <p className="text-[12.5px] text-slate-500 mt-0.5 truncate">
+                                  {conn.type === 'SQLite' ? (conn.filePath || conn.host || conn.database) : `${conn.type} · ${conn.database || conn.database_name}`}
+                                </p>
+                              </div>
                             </div>
-                            <p className="text-[12.5px] text-slate-500 mt-0.5 truncate">
-                              {conn.type === 'SQLite' ? (conn.filePath || conn.host || conn.database) : `${conn.type} · ${conn.database || conn.database_name}`}
-                            </p>
+
+                            {/* Status Badge */}
+                            <div className="shrink-0 ml-3">
+                              {isCurrent ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11.5px] font-bold text-emerald-700 shadow-2xs">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                  <span>Connected</span>
+                                </span>
+                              ) : (
+                                <span 
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenDetails(conn);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-[11.5px] font-semibold text-slate-600 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors shadow-2xs"
+                                >
+                                  <span>Details →</span>
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
+                        );
+                      })}
+                  </div>
 
-                        {/* Status Badge */}
-                        <div className="shrink-0 ml-3">
-                          {isCurrent ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11.5px] font-bold text-emerald-700 shadow-2xs">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              <span>Connected</span>
-                            </span>
-                          ) : (
-                            <span 
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleOpenDetails(conn);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-[11.5px] font-semibold text-slate-600 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors shadow-2xs"
-                            >
-                              <span>Details →</span>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-
-              {/* Empty Search Result */}
-              {connections.filter(c => (c.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || (c.database || c.database_name || '').toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
-                <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-                  <Database size={32} className="mx-auto text-slate-400 mb-2.5" />
-                  <p className="text-[15px] font-bold text-slate-700">No connections match "{searchQuery}"</p>
-                  <p className="text-[13px] text-slate-500 mt-1">Try searching with a different keyword or create a new database connection.</p>
-                </div>
-              )}
-
-              {/* Empty Search Result */}
-              {connections.filter(c => c.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
-                <div className="py-12 text-center">
-                  <p className="text-[14px] text-slate-500">No connections match "{searchQuery}"</p>
-                </div>
+                  {/* Empty Search Result (Only shown when active search yields no matching connections) */}
+                  {searchQuery.trim() !== '' && connections.filter(c => (c.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || (c.database || c.database_name || '').toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
+                    <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50 mt-4">
+                      <Database size={32} className="mx-auto text-slate-400 mb-2.5" />
+                      <p className="text-[15px] font-bold text-slate-700">No connections match "{searchQuery}"</p>
+                      <p className="text-[13px] text-slate-500 mt-1">Try searching with a different keyword or create a new database connection.</p>
+                    </div>
+                  )}
+                </>
               )}
 
               {/* ======================================================== */}
@@ -1987,36 +2071,46 @@ export default function WorkspacePage({ user, onLogout }) {
                     </div>
 
                     {/* Actions */}
-                    <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                    <div className="flex items-center justify-between gap-2.5 pt-3 border-t border-slate-100">
                       <button
                         type="button"
-                        onClick={() => setSelectedConnection(null)}
-                        className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                        onClick={() => handleDeleteConnection(selectedConnection)}
+                        className="rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 px-3.5 py-2 text-[13px] font-semibold transition-colors cursor-pointer"
                       >
-                        Close
+                        Delete Connection
                       </button>
 
-                      {connectedDb && (connectedDb.name === selectedConnection.dbName || connectedDb.name === selectedConnection.name) ? (
+                      <div className="flex items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => {
-                            handleDisconnect();
-                            setSelectedConnection(null);
-                          }}
-                          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-[13px] font-semibold text-rose-600 hover:bg-rose-100 transition-all cursor-pointer"
+                          onClick={() => setSelectedConnection(null)}
+                          className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                         >
-                          Disconnect
+                          Close
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleConnectConnection(selectedConnection)}
-                          className="rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2 text-[13px] font-semibold text-white shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
-                        >
-                          <Check size={14} />
-                          <span>Connect</span>
-                        </button>
-                      )}
+
+                        {connectedDb && (connectedDb.name === selectedConnection.dbName || connectedDb.name === selectedConnection.name) ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleDisconnect();
+                              setSelectedConnection(null);
+                            }}
+                            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-[13px] font-semibold text-rose-600 hover:bg-rose-100 transition-all cursor-pointer"
+                          >
+                            Disconnect
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleConnectConnection(selectedConnection)}
+                            className="rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2 text-[13px] font-semibold text-white shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                          >
+                            <Check size={14} />
+                            <span>Connect</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                   </div>
