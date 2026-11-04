@@ -2343,10 +2343,10 @@ export default function WorkspacePage({ user, onLogout }) {
             const paginatedHistory = filteredHistory.slice(startIdx, endIdx);
 
             return (
-              <div className="w-full max-w-[1400px] mx-auto space-y-6">
+              <div className="w-full max-w-[1140px] mx-auto px-4 sm:px-6 md:px-8 space-y-6">
                 
                 {/* Header with Title & Search Input */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
                   <div>
                     <h2 className="text-[24px] font-extrabold tracking-tight text-slate-900">
                       Query History
@@ -2356,9 +2356,9 @@ export default function WorkspacePage({ user, onLogout }) {
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-3 shrink-0">
                     {/* Per-page size selector */}
-                    <div className="flex items-center gap-1.5 text-[12px] text-slate-500">
+                    <div className="flex items-center gap-1.5 text-[12px] text-slate-500 shrink-0">
                       <span>Show</span>
                       <select
                         value={historyPageSize}

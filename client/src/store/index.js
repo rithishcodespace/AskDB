@@ -9,8 +9,25 @@ import {
   PURGE,
   REGISTER
 } from 'redux-persist';
-import storage from 'redux-persist/lib/storage';
 import authReducer from './authSlice';
+
+// Robust cross-platform web storage engine compatible with Vite ESM & CommonJS
+const createStorage = () => {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    return {
+      getItem: (key) => Promise.resolve(window.localStorage.getItem(key)),
+      setItem: (key, value) => Promise.resolve(window.localStorage.setItem(key, value)),
+      removeItem: (key) => Promise.resolve(window.localStorage.removeItem(key))
+    };
+  }
+  return {
+    getItem: () => Promise.resolve(null),
+    setItem: () => Promise.resolve(),
+    removeItem: () => Promise.resolve()
+  };
+};
+
+const storage = createStorage();
 
 // Redux Persist configuration
 const persistConfig = {
@@ -53,8 +70,10 @@ export const purgePersistedState = async () => {
   try {
     await persistor.purge();
     await persistor.flush();
-    localStorage.removeItem('persist:root');
-    localStorage.removeItem('askdb_user');
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem('persist:root');
+      window.localStorage.removeItem('askdb_user');
+    }
   } catch (err) {
     console.warn('Error purging persisted state:', err);
   }
