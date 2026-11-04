@@ -1,8 +1,5 @@
-/**
- * Chat Controller
- * Handles POST /api/chat/query
- * Simply receives the request and returns the response without login or business logic.
- */
+const createError = require("http-errors");
+const { pool } = require("../configs/database");
 
 const queryChat = async (req, res, next) => {
   try {
@@ -30,7 +27,7 @@ const queryChat = async (req, res, next) => {
         ]
       }
     });
-  } catch (error) {
+  } catch(error) {
     next(error);
   }
 };

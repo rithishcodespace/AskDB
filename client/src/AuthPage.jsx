@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useDispatch } from 'react-redux';
+import { setUser } from './store/authSlice';
 import { 
   ArrowLeft, 
   ArrowRight, 
@@ -70,9 +72,11 @@ const SQLiteIcon = ({ size = 28 }) => (
 );
 
 export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthSuccess }) {
+  const dispatch = useDispatch();
   const [mode, setMode] = useState(initialMode); // 'signup' or 'login'
   const [showPassword, setShowPassword] = useState(false);
   const [loadingGoogle, setLoadingGoogle] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState(null);
 
   const [formData, setFormData] = useState({
@@ -97,7 +101,7 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
       if (event.data && event.data.type === 'GOOGLE_AUTH_SUCCESS') {
         const user = event.data.user;
         if (user && onAuthSuccess) {
-          localStorage.setItem('askdb_user', JSON.stringify(user));
+          dispatch(setUser(user));
           setLoadingGoogle(false);
           onAuthSuccess(user);
         }
@@ -152,13 +156,49 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
     }, 600);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (onAuthSuccess) {
-      onAuthSuccess({
-        name: formData.name || 'User',
-        email: formData.email || 'user@askdb.ai'
+    setAuthError(null);
+
+    const email = formData.email.trim();
+    const password = formData.password;
+    const name = formData.name.trim();
+
+    if (!email || !password) {
+      setAuthError('Please enter both email and password.');
+      return;
+    }
+
+    if (isSignup && !name) {
+      setAuthError('Please enter your full name.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const endpoint = isSignup ? `${API_URL}/api/auth/signup` : `${API_URL}/api/auth/login`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email, password, name })
       });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Authentication failed. Please check your credentials.');
+      }
+
+      if (data.user) {
+        dispatch(setUser(data.user));
+        if (onAuthSuccess) {
+          onAuthSuccess(data.user);
+        }
+      }
+    } catch (err) {
+      setAuthError(err.message || 'Authentication failed');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -295,10 +335,20 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
             {/* Submit CTA Button */}
             <button
               type="submit"
-              className="mt-1 h-10 w-full rounded-xl bg-indigo-600 font-semibold text-[14px] text-white shadow-[0_4px_12px_rgba(79,70,229,0.3)] hover:bg-indigo-700 hover:shadow-[0_6px_18px_rgba(79,70,229,0.4)] hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer flex items-center justify-center gap-2 group"
+              disabled={submitting}
+              className="mt-1 h-10 w-full rounded-xl bg-indigo-600 font-semibold text-[14px] text-white shadow-[0_4px_12px_rgba(79,70,229,0.3)] hover:bg-indigo-700 hover:shadow-[0_6px_18px_rgba(79,70,229,0.4)] hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer flex items-center justify-center gap-2 group disabled:opacity-60"
             >
-              <span>{isSignup ? 'Create account' : 'Sign in'}</span>
-              <ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5 stroke-[2.5]" />
+              {submitting ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>{isSignup ? 'Creating account...' : 'Signing in...'}</span>
+                </>
+              ) : (
+                <>
+                  <span>{isSignup ? 'Create account' : 'Sign in'}</span>
+                  <ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5 stroke-[2.5]" />
+                </>
+              )}
             </button>
 
             {/* OR Divider */}
@@ -331,7 +381,10 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
               <span>{isSignup ? 'Already have an account?' : "Don't have an account?"} </span>
               <button
                 type="button"
-                onClick={() => setMode(isSignup ? 'login' : 'signup')}
+                onClick={() => {
+                  setMode(isSignup ? 'login' : 'signup');
+                  setAuthError(null);
+                }}
                 className="font-bold text-indigo-600 hover:text-indigo-700 transition-colors cursor-pointer ml-1"
               >
                 {isSignup ? 'Sign In' : 'Sign Up'}

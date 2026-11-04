@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS public.users (
     id SERIAL PRIMARY KEY,
     google_id VARCHAR(255) UNIQUE,
     email VARCHAR(255) UNIQUE NOT NULL,
+    password TEXT,
     name VARCHAR(255),
     picture TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -79,12 +80,6 @@ CREATE TABLE IF NOT EXISTS public.query_history (
 
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
-
-CREATE INDEX IF NOT EXISTS idx_query_history_user_id
-ON public.query_history(user_id);
-
-CREATE INDEX IF NOT EXISTS idx_query_history_connection_id
-ON public.query_history(connection_id);
 
 CREATE INDEX IF NOT EXISTS idx_query_history_user_id
 ON public.query_history(user_id);

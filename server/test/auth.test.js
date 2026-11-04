@@ -141,5 +141,88 @@ describe("Google OAuth 2.0 Authorization Code Flow & JWT Cookie Authentication",
     assert.ok(setCookie, "Set-cookie header should be returned");
     assert.ok(setCookie.includes("accessToken=;"), "accessToken cookie must be cleared");
   });
+
+  test("7. POST /api/auth/signup creates user with email, password, name & returns JWT cookie", async () => {
+    const testEmail = `cred_reg_${Date.now()}@example.com`;
+    const res = await fetch(`${baseUrl}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEmail,
+        password: "SuperSecretPassword123!",
+        name: "Test Developer"
+      })
+    });
+
+    assert.equal(res.status, 201);
+    const body = await res.json();
+    assert.equal(body.success, true);
+    assert.equal(body.user.email, testEmail);
+    assert.equal(body.user.name, "Test Developer");
+    assert.ok(body.token, "Must return JWT token in response body");
+
+    const setCookie = res.headers.get("set-cookie");
+    assert.ok(setCookie, "Must set cookie header");
+    assert.ok(setCookie.includes("accessToken="), "Must set accessToken HTTP-only cookie");
+
+    // Clean up test user
+    await pool.query("DELETE FROM public.users WHERE email = $1", [testEmail]);
+  });
+
+  test("8. POST /api/auth/login logs in with email, password, name & rejects invalid password", async () => {
+    const testEmail = `cred_login_${Date.now()}@example.com`;
+
+    // 1. Initial register/login
+    const regRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEmail,
+        password: "MySecurePassword999!",
+        name: "Login User"
+      })
+    });
+    assert.equal(regRes.status, 200);
+    const regBody = await regRes.json();
+    assert.equal(regBody.success, true);
+    assert.equal(regBody.user.email, testEmail);
+
+    // 2. Reject wrong password
+    const failRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEmail,
+        password: "WrongPassword123"
+      })
+    });
+    assert.equal(failRes.status, 401);
+    const failBody = await failRes.json();
+    assert.equal(failBody.success, false);
+
+    // 3. Login with correct password and verify session with /api/auth/me
+    const okRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: testEmail,
+        password: "MySecurePassword999!"
+      })
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = await okRes.json();
+    assert.equal(okBody.success, true);
+
+    const token = okBody.token;
+    const meRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: `accessToken=${token}` }
+    });
+    assert.equal(meRes.status, 200);
+    const meBody = await meRes.json();
+    assert.equal(meBody.user.email, testEmail);
+
+    // Clean up
+    await pool.query("DELETE FROM public.users WHERE email = $1", [testEmail]);
+  });
 });
 

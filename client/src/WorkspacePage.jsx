@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
+import { clearUser } from './store/authSlice';
 import {
   Menu,
   MessageSquare,
@@ -98,9 +100,11 @@ const DbDiscsIcon = ({ size = 18 }) => (
 );
 
 export default function WorkspacePage({ user, onLogout }) {
-  const displayName = user?.name || "Rithish S";
-  const displayEmail = user?.email || "rithish@askdb.ai";
-  const displayPicture = user?.picture || null;
+  const reduxUser = useSelector((state) => state.auth?.user);
+  const activeUser = reduxUser || user;
+  const displayName = activeUser?.name || "Rithish S";
+  const displayEmail = activeUser?.email || "rithish@askdb.ai";
+  const displayPicture = activeUser?.picture || null;
   const userInitials = (() => {
     if (!displayName) return "RS";
     const parts = displayName.trim().split(/\s+/);
@@ -327,6 +331,103 @@ export default function WorkspacePage({ user, onLogout }) {
       pooling: true
     };
   });
+  const [connectionName, setConnectionName] = useState('');
+
+  // Fetch connections from backend API
+  useEffect(() => {
+    const fetchConnections = async () => {
+      try {
+        const res = await fetch('/api/connections/my_connections', {
+          credentials: 'include'
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.connections && data.connections.length > 0) {
+            setConnections(data.connections);
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to load connections from /api/connections/my_connections:', err);
+      }
+    };
+    fetchConnections();
+  }, [activeTab]);
+
+  // Extract individual parameters from connection string
+  const parseConnectionString = (rawUri) => {
+    const uri = String(rawUri || '').trim();
+    let type = 'PostgreSQL';
+    let host = 'localhost';
+    let port = '5432';
+    let database = 'database';
+    let username = 'postgres';
+    let password = '';
+    let ssl = true;
+
+    if (uri.startsWith('mysql://')) {
+      type = 'MySQL';
+      port = '3306';
+      username = 'root';
+    } else if (uri.startsWith('sqlite:')) {
+      type = 'SQLite';
+      port = 'File';
+      const clean = uri.replace(/^sqlite:\/\/\/?/, '');
+      database = clean.split('/').pop() || 'analytics.sqlite';
+      host = clean;
+      username = 'local_user';
+      password = '';
+      ssl = false;
+      return { type, host, port, database, database_name: database, username, password, ssl };
+    } else {
+      type = 'PostgreSQL';
+      port = '5432';
+      username = 'postgres';
+    }
+
+    try {
+      const url = new URL(uri);
+      if (url.hostname) host = url.hostname;
+      if (url.port) port = url.port;
+      if (url.pathname) database = url.pathname.replace(/^\//, '');
+      if (url.username) username = decodeURIComponent(url.username);
+      if (url.password) password = decodeURIComponent(url.password);
+      if (url.searchParams.has('sslmode')) {
+        ssl = url.searchParams.get('sslmode') !== 'disable';
+      }
+    } catch (err) {
+      const match = uri.match(/^(?:(?:postgres(?:ql)?|mysql):\/\/)?(?:([^:@]+)(?::([^@]+))?@)?([^:\/\?]+)(?::(\d+))?(?:\/([^?]+))?/i);
+      if (match) {
+        if (match[1]) username = decodeURIComponent(match[1]);
+        if (match[2]) password = decodeURIComponent(match[2]);
+        if (match[3]) host = match[3];
+        if (match[4]) port = match[4];
+        if (match[5]) database = match[5];
+      }
+    }
+
+    return { type, host, port, database, database_name: database, username, password, ssl };
+  };
+
+  const handleOpenDetails = (conn) => {
+    if (!conn) return;
+    let parsed = {};
+    if (conn.uri) {
+      parsed = parseConnectionString(conn.uri);
+    }
+    const details = {
+      ...conn,
+      name: conn.name || parsed.database || conn.database || conn.database_name || 'Database Connection',
+      host: (conn.host && conn.host !== 'localhost') ? conn.host : (parsed.host || conn.host || 'localhost'),
+      port: (conn.port && conn.port !== '5432') ? conn.port : (parsed.port || conn.port || (conn.type === 'PostgreSQL' ? '5432' : conn.type === 'MySQL' ? '3306' : 'File')),
+      database: conn.database || conn.database_name || parsed.database || 'database',
+      database_name: conn.database_name || conn.database || parsed.database || 'database',
+      username: (conn.username && conn.username !== 'admin') ? conn.username : (parsed.username || conn.username || (conn.type === 'MySQL' ? 'root' : 'postgres')),
+      password: conn.password || parsed.password || '••••••••••••'
+    };
+    setSelectedConnection(details);
+    setShowPassword(false);
+    setDetailsPooling(conn.connectionPooling ?? true);
+  };
 
   // Strict Validation: Reject any db other than PostgreSQL, MySQL, SQLite
   const validateEngine = (strOrEngine) => {
@@ -365,21 +466,27 @@ export default function WorkspacePage({ user, onLogout }) {
   // Generate clean connection string from user inputs
   const getConnectionString = (conn, isRevealed) => {
     if (!conn) return '';
+    if (conn.uri && !isRevealed) {
+      return conn.uri.replace(/(:\/\/[^:]+:)([^@]+)(@)/, '$1••••••••••••$3');
+    }
+    if (conn.uri && isRevealed) {
+      return conn.uri;
+    }
     const pwd = isRevealed ? (conn.password || 'password123') : '••••••••••••';
     if (conn.type === 'PostgreSQL') {
       const user = conn.username || conn.role || 'postgres';
       const host = conn.host || 'localhost';
       const port = conn.port || '5432';
-      return `postgresql://${user}:${pwd}@${host}:${port}/${conn.database || conn.dbName}`;
+      return `postgresql://${user}:${pwd}@${host}:${port}/${conn.database || conn.dbName || conn.database_name}`;
     }
     if (conn.type === 'MySQL') {
       const user = conn.username || conn.role || 'root';
       const host = conn.host || 'localhost';
       const port = conn.port || '3306';
-      return `mysql://${user}:${pwd}@${host}:${port}/${conn.database || conn.dbName}`;
+      return `mysql://${user}:${pwd}@${host}:${port}/${conn.database || conn.dbName || conn.database_name}`;
     }
     if (conn.type === 'SQLite') {
-      const path = conn.filePath || conn.host || `/var/data/${conn.database}`;
+      const path = conn.filePath || conn.host || `/var/data/${conn.database || conn.dbName}`;
       return `sqlite://${path.startsWith('/') ? path : '/' + path}`;
     }
     return '';
@@ -407,9 +514,12 @@ export default function WorkspacePage({ user, onLogout }) {
     ]);
   };
 
-  const handleCreateSubmit = (e) => {
+  const handleCreateSubmit = async (e) => {
     e.preventDefault();
     setCreateError('');
+
+    let payload = {};
+    let finalConn = null;
 
     if (createMode === 'string') {
       const check = validateEngine(createUri);
@@ -418,32 +528,35 @@ export default function WorkspacePage({ user, onLogout }) {
         return;
       }
 
-      let parsedDbName = 'my_database';
-      let parsedUser = 'db_owner';
-      try {
-        const url = new URL(createUri);
-        parsedDbName = url.pathname.replace('/', '') || 'my_database';
-        parsedUser = url.username || 'db_owner';
-      } catch (err) {
-        const parts = createUri.split('/');
-        if (parts.length > 3) parsedDbName = parts[parts.length - 1].split('?')[0];
-      }
+      const parsed = parseConnectionString(createUri);
+      const chosenName = connectionName.trim() || parsed.database || `${parsed.type} Connection`;
 
-      const newConn = {
-        id: `conn-${Date.now()}`,
-        name: parsedDbName || 'Database Connection',
-        dbName: parsedDbName,
-        type: check.type,
-        database: parsedDbName,
-        username: parsedUser,
-        host: 'localhost',
-        port: check.type === 'PostgreSQL' ? '5432' : check.type === 'MySQL' ? '3306' : 'File',
-        password: '••••••••••••'
+      payload = {
+        name: chosenName,
+        uri: createUri.trim(),
+        type: parsed.type,
+        host: parsed.host,
+        port: parsed.port !== 'File' ? parseInt(parsed.port, 10) : null,
+        database_name: parsed.database,
+        username: parsed.username,
+        password: parsed.password,
+        ssl: parsed.ssl
       };
 
-      setConnections(prev => [newConn, ...prev]);
-      handleConnectConnection(newConn);
-      setCreateUri('');
+      finalConn = {
+        id: `conn-${Date.now()}`,
+        name: chosenName,
+        dbName: parsed.database,
+        type: parsed.type,
+        database: parsed.database,
+        database_name: parsed.database,
+        username: parsed.username || 'admin',
+        host: parsed.host || 'localhost',
+        port: parsed.port || '5432',
+        password: parsed.password || '••••••••••••',
+        uri: createUri.trim(),
+        ssl: parsed.ssl
+      };
     } else {
       const check = validateEngine(createManual.engine);
       if (!check.valid) {
@@ -456,64 +569,92 @@ export default function WorkspacePage({ user, onLogout }) {
         return;
       }
 
+      const chosenName = connectionName.trim() || createManual.name.trim() || createManual.database.trim();
+
       if (check.type === 'SQLite') {
         const filePath = (createManual.filePath || '').trim() || `/var/data/${createManual.database}`;
-        const newConn = {
-          id: `conn-${Date.now()}`,
-          name: createManual.name || createManual.database,
-          dbName: createManual.database,
+        payload = {
+          name: chosenName,
           type: 'SQLite',
-          database: createManual.database,
+          database_name: createManual.database.trim(),
+          host: filePath,
+          filePath: filePath,
+          port: null,
+          username: '',
+          password: '',
+          ssl: false,
+          pooling: false
+        };
+
+        finalConn = {
+          id: `conn-${Date.now()}`,
+          name: chosenName,
+          dbName: createManual.database.trim(),
+          type: 'SQLite',
+          database: createManual.database.trim(),
+          database_name: createManual.database.trim(),
           filePath: filePath,
           host: filePath,
           port: 'File',
           password: ''
         };
+      } else {
+        payload = {
+          name: chosenName,
+          type: check.type,
+          host: createManual.host || 'localhost',
+          port: parseInt(createManual.port || (check.type === 'PostgreSQL' ? '5432' : '3306'), 10),
+          database_name: createManual.database.trim(),
+          username: createManual.username || (check.type === 'PostgreSQL' ? 'postgres' : 'root'),
+          password: createManual.password || '',
+          ssl: createManual.ssl !== undefined ? createManual.ssl : true,
+          pooling: createManual.pooling !== undefined ? createManual.pooling : true
+        };
 
-        setConnections(prev => [newConn, ...prev]);
-        handleConnectConnection(newConn);
-        setCreateManual({
-          engine: 'postgresql',
-          name: '',
-          host: 'localhost',
-          port: '5432',
-          database: '',
-          filePath: '/var/data/analytics.sqlite',
-          username: '',
-          password: '',
-          ssl: true,
-          pooling: true
-        });
-        return;
+        finalConn = {
+          id: `conn-${Date.now()}`,
+          name: chosenName,
+          dbName: createManual.database.trim(),
+          type: check.type,
+          database: createManual.database.trim(),
+          database_name: createManual.database.trim(),
+          username: createManual.username || (check.type === 'PostgreSQL' ? 'postgres' : 'root'),
+          host: createManual.host || 'localhost',
+          port: createManual.port || (check.type === 'PostgreSQL' ? '5432' : '3306'),
+          password: createManual.password || 'password123'
+        };
       }
-
-      const newConn = {
-        id: `conn-${Date.now()}`,
-        name: createManual.name || createManual.database,
-        dbName: createManual.database,
-        type: check.type,
-        database: createManual.database,
-        username: createManual.username || 'postgres',
-        host: createManual.host || 'localhost',
-        port: createManual.port || (check.type === 'PostgreSQL' ? '5432' : '3306'),
-        password: createManual.password || 'password123'
-      };
-
-      setConnections(prev => [newConn, ...prev]);
-      handleConnectConnection(newConn);
-      setCreateManual({
-        engine: 'postgresql',
-        name: '',
-        host: 'localhost',
-        port: '5432',
-        database: '',
-        filePath: '/var/data/analytics.sqlite',
-        username: '',
-        password: '',
-        ssl: true,
-        pooling: true
-      });
     }
+
+    try {
+      const res = await fetch('/api/connections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.connection) {
+          finalConn = {
+            ...finalConn,
+            ...data.connection,
+            id: data.connection.id || finalConn.id,
+            dbId: data.connection.dbId,
+            name: data.connection.name || finalConn.name,
+            database: data.connection.database_name || finalConn.database
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('API create connection error:', err);
+    }
+
+    setConnections(prev => [finalConn, ...prev.filter(c => c.id !== finalConn.id)]);
+    handleConnectConnection(finalConn);
+    setConnectionName('');
+    setCreateUri('');
+    setShowCreateModal(false);
   };
 
   // Chat & Query State
@@ -1132,99 +1273,99 @@ export default function WorkspacePage({ user, onLogout }) {
             </div>
           </div>
 
-          {/* Right: + Connect Database (or Connected DB indicator) */}
+          {/* Right: + Connect Database (or Connected DB indicator) - Only displayed when route is Chat */}
           <div className="flex items-center gap-3">
-            
-            {/* If NOT connected: '+ Connect Database' Pill matching screenshot */}
-            {!connectedDb ? (
-              <button
-                onClick={() => setActiveTab('connections')}
-                className="inline-flex items-center gap-1.5 rounded-full border border-indigo-600 bg-white px-5 py-2 text-[13.5px] font-medium text-indigo-600 hover:bg-indigo-50/60 active:bg-indigo-100 transition-all cursor-pointer"
-              >
-                <Plus size={15} strokeWidth={2.2} />
-                <span>Connect Database</span>
-              </button>
-            ) : (
-              /* If CONNECTED: Show connected db name with live status */
-              <div ref={dbDropdownRef} className="relative">
+            {activeTab === 'chat' && (
+              !connectedDb ? (
                 <button
-                  onClick={() => setDbDropdownOpen(!dbDropdownOpen)}
-                  className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-[13px] font-semibold text-slate-800 shadow-2xs hover:border-slate-300 hover:bg-slate-50 transition-all cursor-pointer"
+                  onClick={() => setActiveTab('connections')}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-indigo-600 bg-white px-5 py-2 text-[13.5px] font-medium text-indigo-600 hover:bg-indigo-50/60 active:bg-indigo-100 transition-all cursor-pointer"
                 >
-                  <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  
-                  {connectedDb.type === 'PostgreSQL' && (
-                    <img src={postgresLogo} alt="PostgreSQL" className="h-[17px] w-[17px] object-contain" />
-                  )}
-                  {connectedDb.type === 'MySQL' && (
-                    <img src={mysqlLogo} alt="MySQL" className="h-[17px] w-[17px] object-contain" />
-                  )}
-                  {connectedDb.type === 'SQLite' && (
-                    <SQLiteIcon size={16} />
-                  )}
-
-                  <span>{connectedDb.name}</span>
-                  <span className="text-[11.5px] font-normal text-slate-500">({connectedDb.type})</span>
-                  <ChevronDown size={14} className="text-slate-400" />
+                  <Plus size={15} strokeWidth={2.2} />
+                  <span>Connect Database</span>
                 </button>
+              ) : (
+                /* If CONNECTED: Show connected db name with live status */
+                <div ref={dbDropdownRef} className="relative">
+                  <button
+                    onClick={() => setDbDropdownOpen(!dbDropdownOpen)}
+                    className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-[13px] font-semibold text-slate-800 shadow-2xs hover:border-slate-300 hover:bg-slate-50 transition-all cursor-pointer"
+                  >
+                    <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                    
+                    {connectedDb.type === 'PostgreSQL' && (
+                      <img src={postgresLogo} alt="PostgreSQL" className="h-[17px] w-[17px] object-contain" />
+                    )}
+                    {connectedDb.type === 'MySQL' && (
+                      <img src={mysqlLogo} alt="MySQL" className="h-[17px] w-[17px] object-contain" />
+                    )}
+                    {connectedDb.type === 'SQLite' && (
+                      <SQLiteIcon size={16} />
+                    )}
 
-                {/* Dropdown for Connected DB */}
-                {dbDropdownOpen && (
-                  <div className="absolute right-0 top-11 z-50 w-64 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl animate-in fade-in zoom-in-95">
-                    <div className="flex items-center gap-2 border-b border-slate-100 pb-2 mb-2">
-                      <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
-                        <CheckCircle2 size={16} />
+                    <span>{connectedDb.name}</span>
+                    <span className="text-[11.5px] font-normal text-slate-500">({connectedDb.type})</span>
+                    <ChevronDown size={14} className="text-slate-400" />
+                  </button>
+
+                  {/* Dropdown for Connected DB */}
+                  {dbDropdownOpen && (
+                    <div className="absolute right-0 top-11 z-50 w-64 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl animate-in fade-in zoom-in-95">
+                      <div className="flex items-center gap-2 border-b border-slate-100 pb-2 mb-2">
+                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                          <CheckCircle2 size={16} />
+                        </div>
+                        <div>
+                          <p className="text-[13px] font-bold text-slate-900 leading-none">{connectedDb.name}</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">{connectedDb.host}</p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-[13px] font-bold text-slate-900 leading-none">{connectedDb.name}</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">{connectedDb.host}</p>
+
+                      <div className="space-y-1 text-[12px] text-slate-600 mb-3">
+                        <div className="flex justify-between">
+                          <span>Engine:</span>
+                          <span className="font-semibold text-slate-800">{connectedDb.type}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Tables:</span>
+                          <span className="font-semibold text-slate-800">{connectedDb.tables} tables</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Status:</span>
+                          <span className="font-semibold text-emerald-600">Active (SSL Encrypted)</span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1 border-t border-slate-100 pt-2">
+                        <button
+                          onClick={() => {
+                            setActiveTab('schema');
+                            setDbDropdownOpen(false);
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
+                        >
+                          Explore Schema Tables →
+                        </button>
+                        <button
+                          onClick={() => {
+                            setActiveTab('connections');
+                            setDbDropdownOpen(false);
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                        >
+                          Manage Connections
+                        </button>
+                        <button
+                          onClick={handleDisconnect}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                        >
+                          Disconnect Database
+                        </button>
                       </div>
                     </div>
-
-                    <div className="space-y-1 text-[12px] text-slate-600 mb-3">
-                      <div className="flex justify-between">
-                        <span>Engine:</span>
-                        <span className="font-semibold text-slate-800">{connectedDb.type}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Tables:</span>
-                        <span className="font-semibold text-slate-800">{connectedDb.tables} tables</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Status:</span>
-                        <span className="font-semibold text-emerald-600">Active (SSL Encrypted)</span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col gap-1 border-t border-slate-100 pt-2">
-                      <button
-                        onClick={() => {
-                          setActiveTab('schema');
-                          setDbDropdownOpen(false);
-                        }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
-                      >
-                        Explore Schema Tables →
-                      </button>
-                      <button
-                        onClick={() => {
-                          setActiveTab('connections');
-                          setDbDropdownOpen(false);
-                        }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                      >
-                        Manage Connections
-                      </button>
-                      <button
-                        onClick={handleDisconnect}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                      >
-                        Disconnect Database
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              )
             )}
           </div>
         </header>
@@ -1644,20 +1785,16 @@ export default function WorkspacePage({ user, onLogout }) {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
                 {connections
                   .filter(c => 
-                    c.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                    c.database.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                    c.type.toLowerCase().includes(searchQuery.toLowerCase())
+                    (c.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
+                    (c.database || c.database_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                    (c.type || '').toLowerCase().includes(searchQuery.toLowerCase())
                   )
                   .map((conn) => {
                     const isCurrent = connectedDb && (connectedDb.name === conn.dbName || connectedDb.name === conn.name);
                     return (
                       <div
                         key={conn.id}
-                        onClick={() => {
-                          setSelectedConnection(conn);
-                          setShowPassword(false);
-                          setDetailsPooling(conn.connectionPooling ?? true);
-                        }}
+                        onClick={() => handleOpenDetails(conn)}
                         className={`group flex items-center justify-between p-4 rounded-2xl border transition-all cursor-pointer ${
                           isCurrent
                             ? 'border-emerald-300 bg-emerald-50/20 shadow-xs hover:border-emerald-400'
@@ -1682,11 +1819,11 @@ export default function WorkspacePage({ user, onLogout }) {
                           <div>
                             <div className="flex items-center gap-2">
                               <h4 className="text-[14.5px] font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
-                                {conn.name}
+                                {conn.name || conn.database_name || conn.database}
                               </h4>
                             </div>
                             <p className="text-[12px] text-slate-500 mt-0.5">
-                              {conn.type === 'SQLite' ? (conn.filePath || conn.database) : `${conn.type} · ${conn.database}`}
+                              {conn.type === 'SQLite' ? (conn.filePath || conn.host || conn.database) : `${conn.type} · ${conn.database || conn.database_name}`}
                             </p>
                           </div>
                         </div>
@@ -1699,7 +1836,13 @@ export default function WorkspacePage({ user, onLogout }) {
                               <span>Connected</span>
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors">
+                            <span 
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenDetails(conn);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors"
+                            >
                               <span>Details →</span>
                             </span>
                           )}
@@ -1990,6 +2133,19 @@ export default function WorkspacePage({ user, onLogout }) {
                         <div className="space-y-3 mb-5">
                           <div>
                             <label className="text-[12.5px] font-semibold text-slate-700 block mb-1.5">
+                              Connection Name
+                            </label>
+                            <input
+                              type="text"
+                              value={connectionName}
+                              onChange={(e) => setConnectionName(e.target.value)}
+                              placeholder="e.g. Production Analytics"
+                              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-[12.5px] text-slate-800 placeholder-slate-400 focus:border-indigo-500 focus:outline-none transition-colors"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[12.5px] font-semibold text-slate-700 block mb-1.5">
                               URI Connection String
                             </label>
                             <textarea
@@ -2016,6 +2172,19 @@ export default function WorkspacePage({ user, onLogout }) {
                       {/* TAB 2: Manual entry */}
                       {createMode === 'manual' && (
                         <div className="space-y-3 mb-5">
+                          <div>
+                            <label className="text-[12.5px] font-semibold text-slate-700 block mb-1.5">
+                              Connection Name
+                            </label>
+                            <input
+                              type="text"
+                              value={connectionName}
+                              onChange={(e) => setConnectionName(e.target.value)}
+                              placeholder="e.g. Production Analytics"
+                              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-[12.5px] text-slate-800 placeholder-slate-400 focus:border-indigo-500 focus:outline-none transition-colors"
+                            />
+                          </div>
+
                           {/* Engine Selector */}
                           <div>
                             <label className="text-[12.5px] font-semibold text-slate-700 block mb-1.5">

@@ -7,6 +7,7 @@ const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const authRoutes = require("./routes/authRoutes");
 const chatRoutes = require("./routes/chatRoutes");
+const connectionRoutes = require("./routes/connectionRoutes");
 const {pool, connectDb} = require("../src/configs/database");
 const PORT = process.env.PORT || 3000;
 
@@ -39,6 +40,9 @@ app.use("/api/auth", authRoutes);
 
 // Chat Routes
 app.use("/api/chat", chatRoutes);
+
+// Connection Routes
+app.use("/api/connections", connectionRoutes);
 
 // 404 handler for unmatched API routes
 app.use((req, res, next) => {

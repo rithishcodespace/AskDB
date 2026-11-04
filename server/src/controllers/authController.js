@@ -241,9 +241,179 @@ const logout = (req, res) => {
   });
 };
 
+/**
+ * Hashes password using Node.js built-in crypto.scrypt
+ */
+const hashPassword = (password) => {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${hash}`;
+};
+
+/**
+ * Verifies password against stored scrypt hash
+ */
+const verifyPassword = (password, storedHash) => {
+  if (!storedHash) return false;
+  if (!storedHash.includes(":")) {
+    return password === storedHash;
+  }
+  const [salt, key] = storedHash.split(":");
+  const keyBuffer = Buffer.from(key, "hex");
+  const derivedKey = crypto.scryptSync(password, salt, 64);
+  return crypto.timingSafeEqual(keyBuffer, derivedKey);
+};
+
+/**
+ * Signs JWT token and sets HTTP-only cookie
+ */
+const sendAuthTokenResponse = (res, user, statusCode = 200) => {
+  const accessToken = jwt.sign(
+    {
+      id: user.id,
+      email: user.email,
+      googleId: user.google_id
+    },
+    JWT_SECRET,
+    { expiresIn: "7d" }
+  );
+
+  res.cookie("accessToken", accessToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+  });
+
+  return res.status(statusCode).json({
+    success: true,
+    token: accessToken,
+    user: {
+      id: user.id,
+      googleId: user.google_id,
+      email: user.email,
+      name: user.name,
+      picture: user.picture
+    }
+  });
+};
+
+/**
+ * Controller to handle email + password + name login or registration
+ */
+const loginWithCredentials = async (req, res, next) => {
+  try {
+    const { email, password, name } = req.body || {};
+
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: "Email and password are required."
+      });
+    }
+
+    const normalizedEmail = String(email).toLowerCase().trim();
+    const result = await pool.query(
+      "SELECT id, google_id, email, password, name, picture FROM public.users WHERE LOWER(email) = $1",
+      [normalizedEmail]
+    );
+
+    let user;
+
+    if (result.rows.length > 0) {
+      user = result.rows[0];
+
+      if (user.password) {
+        const isValid = verifyPassword(password, user.password);
+        if (!isValid) {
+          return res.status(401).json({
+            success: false,
+            message: "Invalid email or password."
+          });
+        }
+      } else {
+        // Set password if user registered with OAuth originally
+        const hashedPassword = hashPassword(password);
+        await pool.query(
+          "UPDATE public.users SET password = $1, updated_at = NOW() WHERE id = $2",
+          [hashedPassword, user.id]
+        );
+      }
+
+      if (name && (!user.name || user.name.trim() === "")) {
+        const updatedName = String(name).trim();
+        await pool.query(
+          "UPDATE public.users SET name = $1, updated_at = NOW() WHERE id = $2",
+          [updatedName, user.id]
+        );
+        user.name = updatedName;
+      }
+    } else {
+      // User not found - create new account with provided email, password, name
+      const displayName = (name && String(name).trim()) || normalizedEmail.split("@")[0];
+      const hashedPassword = hashPassword(password);
+
+      const insertResult = await pool.query(
+        `INSERT INTO public.users (email, name, password, updated_at)
+         VALUES ($1, $2, $3, NOW())
+         RETURNING id, google_id, email, name, picture`,
+        [normalizedEmail, displayName, hashedPassword]
+      );
+      user = insertResult.rows[0];
+    }
+
+    return sendAuthTokenResponse(res, user, 200);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Controller to handle registration with email, password, name
+ */
+const registerWithCredentials = async (req, res, next) => {
+  try {
+    const { email, password, name } = req.body || {};
+
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: "Email and password are required."
+      });
+    }
+
+    const normalizedEmail = String(email).toLowerCase().trim();
+    const existing = await pool.query(
+      "SELECT id, password FROM public.users WHERE LOWER(email) = $1",
+      [normalizedEmail]
+    );
+
+    if (existing.rows.length > 0) {
+      // Delegate to login to keep UX smooth
+      return loginWithCredentials(req, res, next);
+    }
+
+    const displayName = (name && String(name).trim()) || normalizedEmail.split("@")[0];
+    const hashedPassword = hashPassword(password);
+
+    const result = await pool.query(
+      `INSERT INTO public.users (email, name, password, updated_at)
+       VALUES ($1, $2, $3, NOW())
+       RETURNING id, google_id, email, name, picture`,
+      [normalizedEmail, displayName, hashedPassword]
+    );
+
+    return sendAuthTokenResponse(res, result.rows[0], 201);
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   initiateGoogleRedirect,
   handleGoogleCallback,
   getCurrentUser,
-  logout
+  logout,
+  loginWithCredentials,
+  registerWithCredentials
 };

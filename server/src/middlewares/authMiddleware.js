@@ -49,5 +49,33 @@ const requireAuth = async (req, res, next) => {
   }
 };
 
-module.exports = { requireAuth };
+/**
+ * Middleware that populates req.user if JWT is provided, but continues without error if not
+ */
+const optionalAuth = async (req, res, next) => {
+  try {
+    const token =
+      req.cookies?.accessToken ||
+      req.cookies?.token ||
+      (req.headers.authorization?.startsWith("Bearer ")
+        ? req.headers.authorization.split(" ")[1]
+        : null);
+
+    if (token) {
+      const decoded = jwt.verify(token, JWT_SECRET);
+      const result = await pool.query(
+        "SELECT id, google_id, email, name, picture FROM public.users WHERE id = $1",
+        [decoded.id || decoded.userId]
+      );
+      if (result.rows.length > 0) {
+        req.user = result.rows[0];
+      }
+    }
+  } catch (err) {
+    // Ignore invalid session in optionalAuth
+  }
+  next();
+};
+
+module.exports = { requireAuth, optionalAuth };
 

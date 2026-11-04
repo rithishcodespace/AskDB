@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
+import { setUser, clearUser } from './store/authSlice';
 import AuthPage from './AuthPage';
 import WorkspacePage from './WorkspacePage';
 import postgresLogo from './assets/postgres-exact-tight.png';
@@ -122,14 +124,8 @@ const SQLiteIcon = ({ size = 20 }) => (
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 export default function App() {
-  const [user, setUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('askdb_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const user = useSelector((state) => state.auth.user);
+  const dispatch = useDispatch();
 
   const [currentPage, setCurrentPage] = useState(() => {
     const hash = window.location.hash;
@@ -190,8 +186,7 @@ export default function App() {
         if (res.ok) {
           const data = await res.json();
           if (data?.success && data?.user) {
-            setUser(data.user);
-            localStorage.setItem('askdb_user', JSON.stringify(data.user));
+            dispatch(setUser(data.user));
             const currentHash = window.location.hash;
             if (currentHash === '' || currentHash === '#' || currentHash.startsWith('#workspace')) {
               setCurrentPage('workspace');
@@ -201,8 +196,7 @@ export default function App() {
             }
           }
         } else if (res.status === 401) {
-          localStorage.removeItem('askdb_user');
-          setUser(null);
+          dispatch(clearUser());
           if (window.location.hash.startsWith('#workspace')) {
             setCurrentPage('landing');
             window.location.hash = '';
@@ -249,7 +243,7 @@ export default function App() {
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, []);
+  }, [dispatch]);
 
   const navigateToAuth = (mode) => {
     setAuthMode(mode);
@@ -264,8 +258,7 @@ export default function App() {
 
   const handleAuthSuccess = (userData) => {
     if (userData) {
-      setUser(userData);
-      localStorage.setItem('askdb_user', JSON.stringify(userData));
+      dispatch(setUser(userData));
     }
     setCurrentPage('workspace');
     window.location.hash = '#workspace';
@@ -280,8 +273,7 @@ export default function App() {
     } catch (e) {
       console.warn('Logout request failed:', e);
     }
-    setUser(null);
-    localStorage.removeItem('askdb_user');
+    dispatch(clearUser());
     setCurrentPage('landing');
     window.location.hash = '';
     window.history.pushState(null, '', window.location.pathname);
