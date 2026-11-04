@@ -13,8 +13,10 @@ import {
   Network,
   Maximize2,
   Download,
-  Info
+  Info,
+  Plus
 } from 'lucide-react';
+import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 
 export const SCHEMA_TABLES = [
   {
@@ -170,7 +172,9 @@ const CARD_WIDTH = 250;
 const HEADER_HEIGHT = 44;
 const ROW_HEIGHT = 27;
 
-export default function SchemaVisualizer({ connectedDb }) {
+export default function SchemaVisualizer({ connectedDb, onConnectDatabase }) {
+  const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+
   const [viewMode, setViewMode] = useState('diagram'); // 'diagram' | 'grid'
   const [positions, setPositions] = useState(() => {
     const initial = {};
@@ -414,6 +418,54 @@ CREATE TABLE support_tickets (
   const maxCanvasY = Math.max(1050, ...allY) + 400;
   const boundsWidth = maxCanvasX - minCanvasX;
   const boundsHeight = maxCanvasY - minCanvasY;
+
+  // Empty state when user has not connected to any database yet
+  if (!connectedDb) {
+    return (
+      <div className="w-full flex flex-col h-[calc(100vh-140px)] min-h-[640px] select-none">
+        
+        {/* Top Controls & Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4 shrink-0 px-1 border-b border-slate-100 pb-3">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-[22px] font-extrabold tracking-tight text-slate-900 leading-none">
+                Schema Explorer
+              </h2>
+            </div>
+            <p className="text-[13px] text-slate-500 mt-1">
+              Interactive database entity-relationship visualizer.
+            </p>
+          </div>
+        </div>
+
+        {/* Empty state: No database connected with recolored No connection lottie */}
+        <div className="flex-1 flex flex-col items-center justify-center text-center -mt-8 sm:-mt-14 pb-8 mx-auto">
+          <div 
+            className="w-[320px] h-[260px] sm:w-[420px] sm:h-[320px] flex items-center justify-center mx-auto"
+            aria-label="No database connected illustration"
+          >
+            <DotLottieReact
+              src="/animations/No connection.lottie"
+              autoplay={!prefersReducedMotion}
+              loop={!prefersReducedMotion}
+              renderConfig={{
+                autoResize: true,
+                devicePixelRatio: typeof window !== 'undefined' ? Math.max(window.devicePixelRatio || 1, 2) : 2
+              }}
+              className="w-full h-full object-contain pointer-events-none"
+            />
+          </div>
+          <h3 className="text-[20px] sm:text-[22px] font-bold text-slate-900 mt-2 sm:mt-3 tracking-tight">
+            No database connected yet
+          </h3>
+          <p className="mt-2 text-[14px] text-slate-500 max-w-md mx-auto leading-relaxed">
+            Connect to a database first to explore its schema, view entity relationships, and inspect tables.
+          </p>
+        </div>
+
+      </div>
+    );
+  }
 
   return (
     <div className="w-full flex flex-col h-[calc(100vh-140px)] min-h-[640px] select-none">

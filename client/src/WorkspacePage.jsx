@@ -1190,9 +1190,9 @@ export default function WorkspacePage({ user, onLogout }) {
             </div>
           </div>
 
-          {/* Right: + Connect Database (or Connected DB indicator) - Only displayed when route is Chat */}
+          {/* Right: + Connect Database (or Connected DB indicator) - Displayed on Chat & Schema Explorer */}
           <div className="flex items-center gap-3">
-            {activeTab === 'chat' && (
+            {(activeTab === 'chat' || activeTab === 'schema') && (
               !connectedDb ? (
                 <button
                   onClick={() => setActiveTab('connections')}
@@ -1677,10 +1677,10 @@ export default function WorkspacePage({ user, onLogout }) {
               {/* Page Title & Subtitle */}
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2 border-b border-slate-100">
                 <div>
-                  <h2 className="text-[28px] font-extrabold tracking-tight text-slate-900">
+                  <h2 className="text-[22px] font-extrabold tracking-tight text-slate-900 leading-none">
                     Your connections
                   </h2>
-                  <p className="text-[14.5px] text-slate-500 mt-1">
+                  <p className="text-[13px] text-slate-500 mt-1">
                     Manage, inspect, and connect databases to your AskDB workspace.
                   </p>
                 </div>
@@ -2325,7 +2325,10 @@ export default function WorkspacePage({ user, onLogout }) {
           {/* VIEW C: SCHEMA EXPLORER (VISUALIZER & ER DIAGRAM)        */}
           {/* -------------------------------------------------------- */}
           {activeTab === 'schema' && (
-            <SchemaVisualizer connectedDb={connectedDb} />
+            <SchemaVisualizer 
+              connectedDb={connectedDb} 
+              onConnectDatabase={() => setActiveTab('connections')}
+            />
           )}
 
           {/* -------------------------------------------------------- */}
@@ -2343,64 +2346,73 @@ export default function WorkspacePage({ user, onLogout }) {
             const paginatedHistory = filteredHistory.slice(startIdx, endIdx);
 
             return (
-              <div className="w-full max-w-[1140px] mx-auto px-4 sm:px-6 md:px-8 space-y-6">
+              <div className="w-full max-w-[1400px] mx-auto space-y-7">
                 
-                {/* Header with Title & Search Input */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
+                {/* Page Title & Subtitle matching connect db */}
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2 border-b border-slate-100">
                   <div>
-                    <h2 className="text-[24px] font-extrabold tracking-tight text-slate-900">
+                    <h2 className="text-[22px] font-extrabold tracking-tight text-slate-900 leading-none">
                       Query History
                     </h2>
-                    <p className="text-[14px] text-slate-500 mt-1">
+                    <p className="text-[13px] text-slate-500 mt-1">
                       Audit log of all translated queries. Click any query to view its result table.
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    {/* Per-page size selector */}
-                    <div className="flex items-center gap-1.5 text-[12px] text-slate-500 shrink-0">
-                      <span>Show</span>
-                      <select
-                        value={historyPageSize}
-                        onChange={(e) => {
-                          setHistoryPageSize(Number(e.target.value));
-                          setHistoryPage(1);
-                        }}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[12px] font-semibold text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-none cursor-pointer"
-                      >
-                        <option value={3}>3 / page</option>
-                        <option value={4}>4 / page</option>
-                        <option value={6}>6 / page</option>
-                        <option value={10}>10 / page</option>
-                      </select>
-                    </div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-50 border border-purple-100/80 px-3.5 py-1 text-[12.5px] font-semibold text-purple-700">
+                      <span className="h-2 w-2 rounded-full bg-purple-600" />
+                      <span>{filteredHistory.length} {filteredHistory.length === 1 ? 'Query' : 'Queries'}</span>
+                    </span>
+                  </div>
+                </div>
 
-                    {/* Search filter input */}
-                    <div className="relative w-full sm:w-64">
-                      <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        value={historySearchQuery}
-                        onChange={(e) => {
-                          setHistorySearchQuery(e.target.value);
+                {/* Action Bar matching connect db: Search on left, Per-page size selector on right */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+                  
+                  {/* Search input with comfortable responsive width matching connect db */}
+                  <div className="relative w-full sm:max-w-md">
+                    <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={historySearchQuery}
+                      onChange={(e) => {
+                        setHistorySearchQuery(e.target.value);
+                        setHistoryPage(1);
+                      }}
+                      placeholder="Search query history..."
+                      className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 py-2.5 text-[13.5px] text-slate-800 placeholder-slate-400 shadow-2xs focus:border-indigo-500 focus:outline-none transition-colors"
+                    />
+                    {historySearchQuery && (
+                      <button
+                        onClick={() => {
+                          setHistorySearchQuery('');
                           setHistoryPage(1);
                         }}
-                        placeholder="Search query history..."
-                        className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-9 pr-8 text-[12.5px] text-slate-800 placeholder-slate-400 shadow-2xs focus:border-indigo-500 focus:outline-none transition-colors"
-                      />
-                      {historySearchQuery && (
-                        <button
-                          onClick={() => {
-                            setHistorySearchQuery('');
-                            setHistoryPage(1);
-                          }}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                          title="Clear filter"
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
-                    </div>
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                        title="Clear filter"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Per-page selector on the right */}
+                  <div className="flex items-center gap-2 text-[12.5px] text-slate-500 shrink-0">
+                    <span>Show</span>
+                    <select
+                      value={historyPageSize}
+                      onChange={(e) => {
+                        setHistoryPageSize(Number(e.target.value));
+                        setHistoryPage(1);
+                      }}
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-[13px] font-semibold text-slate-700 shadow-2xs focus:border-indigo-500 focus:outline-none cursor-pointer"
+                    >
+                      <option value={3}>3 / page</option>
+                      <option value={4}>4 / page</option>
+                      <option value={6}>6 / page</option>
+                      <option value={10}>10 / page</option>
+                    </select>
                   </div>
                 </div>
 
