@@ -713,189 +713,90 @@ export default function WorkspacePage({ user, onLogout }) {
     }));
   };
 
-  // Query History State with pagination and result inspection
-  const [historyList, setHistoryList] = useState([
-    {
-      id: 'hist-1',
-      prompt: 'Top 5 customers by revenue',
-      sql: 'SELECT company, country, SUM(total_amount) AS revenue, COUNT(o.id) AS orders_count\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nGROUP BY company, country\nORDER BY revenue DESC\nLIMIT 5;',
-      time: '12m ago',
-      latency: '14ms',
-      status: 'Success',
-      columns: ['company', 'country', 'revenue', 'orders_count'],
-      rows: [
-        ['Acme Corp', 'United States', '$482,900', '142'],
-        ['Globex Inc', 'Germany', '$340,120', '98'],
-        ['Soylent Corp', 'United Kingdom', '$289,450', '85'],
-        ['Initech Ltd', 'Canada', '$245,600', '74'],
-        ['Umbrella Corp', 'Japan', '$210,300', '63']
-      ]
-    },
-    {
-      id: 'hist-2',
-      prompt: 'Which department has the highest average salary?',
-      sql: 'SELECT department, AVG(salary) AS avg_sal, COUNT(*) AS employees\nFROM employees\nGROUP BY department\nORDER BY avg_sal DESC\nLIMIT 1;',
-      time: '45m ago',
-      latency: '18ms',
-      status: 'Success',
-      columns: ['department', 'avg_sal', 'employees'],
-      rows: [
-        ['Engineering', '$128,450', '52']
-      ]
-    },
-    {
-      id: 'hist-3',
-      prompt: 'Count total employees by department',
-      sql: 'SELECT department, COUNT(*) AS employee_count, ROUND(AVG(years_experience), 1) AS avg_exp\nFROM employees\nGROUP BY department\nORDER BY employee_count DESC;',
-      time: '2h ago',
-      latency: '12ms',
-      status: 'Success',
-      columns: ['department', 'employee_count', 'avg_exp'],
-      rows: [
-        ['Engineering', '52', '4.8 yrs'],
-        ['Sales', '38', '3.5 yrs'],
-        ['Customer Support', '28', '2.4 yrs'],
-        ['Product Management', '24', '5.2 yrs'],
-        ['Marketing', '19', '3.1 yrs']
-      ]
-    },
-    {
-      id: 'hist-4',
-      prompt: 'Show all sales from South region in 2026',
-      sql: "SELECT id, employee_id, amount, region, created_at\nFROM sales\nWHERE region = 'South' AND created_at >= '2026-01-01'\nORDER BY created_at DESC\nLIMIT 5;",
-      time: '3h ago',
-      latency: '22ms',
-      status: 'Success',
-      columns: ['id', 'employee_id', 'amount', 'region', 'created_at'],
-      rows: [
-        ['SL-9021', 'EMP-104', '$14,250.00', 'South', '2026-03-28'],
-        ['SL-9018', 'EMP-112', '$8,900.00', 'South', '2026-03-24'],
-        ['SL-8994', 'EMP-104', '$12,400.00', 'South', '2026-03-19'],
-        ['SL-8951', 'EMP-128', '$6,750.00', 'South', '2026-03-12'],
-        ['SL-8910', 'EMP-112', '$19,800.00', 'South', '2026-03-05']
-      ]
-    },
-    {
-      id: 'hist-5',
-      prompt: 'Count total active customer accounts',
-      sql: "SELECT status, COUNT(*) AS total_accounts, SUM(annual_contract_value) AS total_acv\nFROM customers\nWHERE status = 'active'\nGROUP BY status;",
-      time: '5h ago',
-      latency: '8ms',
-      status: 'Success',
-      columns: ['status', 'total_accounts', 'total_acv'],
-      rows: [
-        ['Active', '6,800', '$14,850,000']
-      ]
-    },
-    {
-      id: 'hist-6',
-      prompt: 'Find top 3 highest paid employees in Engineering',
-      sql: "SELECT name, department, salary, hire_date\nFROM employees\nWHERE department = 'Engineering'\nORDER BY salary DESC\nLIMIT 3;",
-      time: '6h ago',
-      latency: '15ms',
-      status: 'Success',
-      columns: ['name', 'department', 'salary', 'hire_date'],
-      rows: [
-        ['Sarah Chen', 'Engineering', '$175,000', '2022-04-15'],
-        ['David Kumar', 'Engineering', '$162,000', '2023-01-10'],
-        ['Elena Rostova', 'Engineering', '$158,500', '2021-09-01']
-      ]
-    },
-    {
-      id: 'hist-7',
-      prompt: 'List customers in United Kingdom with orders > $10,000',
-      sql: "SELECT c.company, c.country, SUM(o.total_amount) AS total_spent\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nWHERE c.country = 'United Kingdom'\nGROUP BY c.company, c.country\nHAVING SUM(o.total_amount) > 10000\nORDER BY total_spent DESC;",
-      time: '8h ago',
-      latency: '26ms',
-      status: 'Success',
-      columns: ['company', 'country', 'total_spent'],
-      rows: [
-        ['Soylent Corp', 'United Kingdom', '$289,450'],
-        ['Massive Dynamic', 'United Kingdom', '$135,400'],
-        ['BioTech UK', 'United Kingdom', '$42,300']
-      ]
-    },
-    {
-      id: 'hist-8',
-      prompt: 'Average department budget by headcount ratio',
-      sql: "SELECT department_name, budget, COUNT(e.id) AS headcount, ROUND(budget / COUNT(e.id), 2) AS budget_per_employee\nFROM departments d\nLEFT JOIN employees e ON d.department_name = e.department\nGROUP BY department_name, budget\nORDER BY budget_per_employee DESC;",
-      time: '12h ago',
-      latency: '31ms',
-      status: 'Success',
-      columns: ['department_name', 'budget', 'headcount', 'budget_per_employee'],
-      rows: [
-        ['Product & Design', '$2,840,000', '24', '$118,333.33'],
-        ['Engineering', '$6,680,000', '52', '$128,461.54'],
-        ['Sales', '$4,020,000', '38', '$105,789.47'],
-        ['Marketing', '$1,790,000', '19', '$94,210.53']
-      ]
-    },
-    {
-      id: 'hist-9',
-      prompt: 'Quarterly revenue comparison for 2025 vs 2026',
-      sql: "SELECT quarter, SUM(CASE WHEN year = 2025 THEN amount ELSE 0 END) AS rev_2025, SUM(CASE WHEN year = 2026 THEN amount ELSE 0 END) AS rev_2026\nFROM quarterly_sales\nGROUP BY quarter\nORDER BY quarter ASC;",
-      time: '1d ago',
-      latency: '19ms',
-      status: 'Success',
-      columns: ['quarter', 'rev_2025', 'rev_2026'],
-      rows: [
-        ['Q1', '$1,240,000', '$1,480,000'],
-        ['Q2', '$1,390,000', '$1,620,000'],
-        ['Q3', '$1,510,000', '$1,850,000'],
-        ['Q4', '$1,780,000', '$2,100,000']
-      ]
-    },
-    {
-      id: 'hist-10',
-      prompt: 'Count of pending support tickets by priority',
-      sql: "SELECT priority, COUNT(*) AS ticket_count, AVG(resolution_time_hrs) AS avg_hours\nFROM support_tickets\nWHERE status = 'pending'\nGROUP BY priority\nORDER BY ticket_count DESC;",
-      time: '1d ago',
-      latency: '11ms',
-      status: 'Success',
-      columns: ['priority', 'ticket_count', 'avg_hours'],
-      rows: [
-        ['High', '14', '3.2 hrs'],
-        ['Medium', '38', '12.4 hrs'],
-        ['Low', '65', '28.1 hrs']
-      ]
-    },
-    {
-      id: 'hist-11',
-      prompt: 'Top sales representative by closed deal volume',
-      sql: "SELECT e.name, COUNT(s.id) AS deals_closed, SUM(s.amount) AS total_volume\nFROM sales s\nJOIN employees e ON s.employee_id = e.id\nGROUP BY e.name\nORDER BY total_volume DESC\nLIMIT 1;",
-      time: '2d ago',
-      latency: '17ms',
-      status: 'Success',
-      columns: ['name', 'deals_closed', 'total_volume'],
-      rows: [
-        ['Marcus Brody', '42 deals', '$684,200']
-      ]
-    },
-    {
-      id: 'hist-12',
-      prompt: 'Monthly active database connections audit',
-      sql: "SELECT connection_type, max_pool_size, current_active, last_checked\nFROM connection_pool_stats\nORDER BY current_active DESC;",
-      time: '3d ago',
-      latency: '9ms',
-      status: 'Success',
-      columns: ['connection_type', 'max_pool_size', 'current_active', 'last_checked'],
-      rows: [
-        ['PostgreSQL Primary', '50', '28', '2026-03-31 10:00:00'],
-        ['MySQL Replica', '30', '14', '2026-03-31 10:00:00'],
-        ['SQLite Local', '1', '1', '2026-03-31 10:00:00']
-      ]
+  // Query History State with dynamic API fetching
+  const [historyList, setHistoryList] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const fetchHistory = async () => {
+    setHistoryLoading(true);
+    try {
+      const headers = {};
+      if (activeUser?.id) {
+        headers['x-user-id'] = String(activeUser.id);
+      }
+      const res = await fetch(`${API_URL}/api/history/query_history`, {
+        credentials: 'include',
+        headers
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const rawList = Array.isArray(data?.history)
+          ? data.history
+          : Array.isArray(data?.data)
+          ? data.data
+          : [];
+
+        const formatted = rawList.map((item) => {
+          let columns = Array.isArray(item.columns) ? item.columns : [];
+          if (columns.length === 0 && Array.isArray(item.result_columns)) {
+            columns = item.result_columns;
+          } else if (
+            columns.length === 0 &&
+            Array.isArray(item.result_preview) &&
+            item.result_preview.length > 0 &&
+            typeof item.result_preview[0] === 'object' &&
+            !Array.isArray(item.result_preview[0])
+          ) {
+            columns = Object.keys(item.result_preview[0]);
+          }
+
+          let rows = Array.isArray(item.rows) ? item.rows : [];
+          if (rows.length === 0 && Array.isArray(item.result_preview)) {
+            if (item.result_preview.length > 0 && Array.isArray(item.result_preview[0])) {
+              rows = item.result_preview;
+            } else {
+              rows = item.result_preview.map((obj) => {
+                if (Array.isArray(obj)) return obj;
+                if (!obj || typeof obj !== 'object') return [String(obj)];
+                return columns.map((col) => {
+                  const val = obj[col];
+                  return val !== undefined && val !== null ? String(val) : '-';
+                });
+              });
+            }
+          }
+
+          return {
+            ...item,
+            id: item.id ?? item.dbId,
+            prompt: item.prompt || '',
+            sql: item.sql || item.generated_sql || item.generatedSql || '',
+            latency: item.latency || (item.execution_time_ms ? `${item.execution_time_ms}ms` : '0ms'),
+            status: item.status || (item.execution_status === 'failed' ? 'Failed' : 'Success'),
+            columns,
+            rows
+          };
+        });
+
+        setHistoryList(formatted);
+      }
+    } catch (err) {
+      console.warn('Failed to load query history from /api/history/query_history:', err);
+    } finally {
+      setHistoryLoading(false);
     }
-  ]);
+  };
+
+  useEffect(() => {
+    if (activeTab === 'history') {
+      fetchHistory();
+    }
+  }, [activeTab, activeUser?.id]);
 
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(4);
   const [historySearchQuery, setHistorySearchQuery] = useState('');
-  const [expandedHistoryIds, setExpandedHistoryIds] = useState(() => {
-    if (window.location.hash.includes('history=expanded') || window.location.hash.includes('expanded=true')) {
-      return { 'hist-1': true };
-    }
-    return {};
-  });
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState({});
 
   const toggleHistoryItem = (id) => {
     setExpandedHistoryIds(prev => ({
@@ -1811,24 +1712,28 @@ export default function WorkspacePage({ user, onLogout }) {
                   <p className="text-[14px] text-slate-500 font-medium">Loading your database connections...</p>
                 </div>
               ) : connections.length === 0 ? (
-                <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-3xl bg-slate-50/50 p-8 max-w-xl mx-auto mt-16 sm:mt-24 mb-16 shadow-2xs">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-purple-50 text-purple-600 mx-auto mb-4 border border-purple-100 shadow-2xs">
-                    <DbDiscsIcon size={26} />
-                  </div>
-                  <h3 className="text-[17px] font-bold text-slate-900">No database connections yet</h3>
-                  <p className="text-[13.5px] text-slate-500 mt-1.5 max-w-md mx-auto leading-relaxed">
-                    Connect your PostgreSQL, MySQL, or SQLite database to start querying your data in plain English.
-                  </p>
-                  <button
-                    onClick={() => {
-                      setCreateError('');
-                      setShowCreateModal(true);
-                    }}
-                    className="mt-5 inline-flex items-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2.5 text-[14px] font-semibold text-white shadow-xs hover:shadow transition-all cursor-pointer"
+                <div className="flex flex-col items-center justify-center text-center -mt-6 sm:-mt-10 pb-8 mx-auto">
+                  <div 
+                    className="w-[320px] h-[320px] sm:w-[400px] sm:h-[400px] flex items-center justify-center mx-auto"
+                    aria-label="No database connections illustration"
                   >
-                    <Plus size={16} strokeWidth={2.4} />
-                    <span>Add Your First Connection</span>
-                  </button>
+                    <DotLottieReact
+                      src="/animations/Empty Box.lottie"
+                      autoplay={!prefersReducedMotion}
+                      loop={!prefersReducedMotion}
+                      renderConfig={{
+                        autoResize: true,
+                        devicePixelRatio: typeof window !== 'undefined' ? Math.max(window.devicePixelRatio || 1, 2) : 2
+                      }}
+                      className="w-full h-full object-contain pointer-events-none"
+                    />
+                  </div>
+                  <h3 className="text-[20px] sm:text-[22px] font-bold text-slate-900 -mt-3 sm:-mt-4 tracking-tight">
+                    No connections yet
+                  </h3>
+                  <p className="text-[14px] text-slate-500 mt-2 max-w-md mx-auto leading-relaxed">
+                    Connect your first database to start exploring schemas, running queries, and getting insights using AI.
+                  </p>
                 </div>
               ) : (
                 <>
@@ -2477,7 +2382,36 @@ export default function WorkspacePage({ user, onLogout }) {
 
                 {/* Query History Items List */}
                 <div className="space-y-3.5">
-                  {paginatedHistory.length === 0 ? (
+                  {historyLoading ? (
+                    <div className="flex flex-col items-center justify-center p-16 text-center">
+                      <div className="h-8 w-8 animate-spin rounded-full border-2 border-purple-600 border-t-transparent" />
+                      <p className="mt-4 text-[13.5px] font-semibold text-slate-600">Loading query history...</p>
+                    </div>
+                  ) : historyList.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center text-center py-10 sm:py-16 mx-auto">
+                      <div 
+                        className="w-[360px] h-[256px] sm:w-[460px] sm:h-[328px] flex items-center justify-center mx-auto"
+                        aria-label="No query history illustration"
+                      >
+                        <DotLottieReact
+                          src="/animations/404 error not found.lottie"
+                          autoplay={!prefersReducedMotion}
+                          loop={!prefersReducedMotion}
+                          renderConfig={{
+                            autoResize: true,
+                            devicePixelRatio: typeof window !== 'undefined' ? Math.max(window.devicePixelRatio || 1, 2) : 2
+                          }}
+                          className="w-full h-full object-contain pointer-events-none"
+                        />
+                      </div>
+                      <h3 className="text-[20px] sm:text-[22px] font-bold text-slate-900 mt-2 sm:mt-3 tracking-tight">
+                        No query history yet
+                      </h3>
+                      <p className="mt-2 text-[14px] text-slate-500 max-w-md mx-auto leading-relaxed">
+                        Run queries in chat to see your audit log of translated SQL queries here.
+                      </p>
+                    </div>
+                  ) : paginatedHistory.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-slate-300 p-12 text-center bg-slate-50/40">
                       <p className="text-[14px] font-semibold text-slate-600">No queries found matching "{historySearchQuery}"</p>
                       <button
@@ -2490,6 +2424,7 @@ export default function WorkspacePage({ user, onLogout }) {
                   ) : (
                     paginatedHistory.map((item) => {
                       const isExpanded = !!expandedHistoryIds[item.id];
+                      const isFailed = item.status === 'Failed' || item.execution_status === 'failed' || !!item.error_message || !!item.errorMessage;
 
                       return (
                         <div
@@ -2570,8 +2505,10 @@ export default function WorkspacePage({ user, onLogout }) {
                                 <div className="flex items-center gap-2">
                                   <Table2 size={14} className="text-purple-600" />
                                   <span className="text-[12.5px] font-bold text-slate-800">Query Result Table</span>
-                                  <span className="rounded-full bg-purple-100 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-purple-700">
-                                    {item.rows.length} {item.rows.length === 1 ? 'row' : 'rows'} returned
+                                  <span className={`rounded-full px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
+                                    isFailed ? 'bg-rose-100 text-rose-700' : 'bg-purple-100 text-purple-700'
+                                  }`}>
+                                    {isFailed ? 'Failed' : `${item.rows.length} ${item.rows.length === 1 ? 'row' : 'rows'} returned`}
                                   </span>
                                 </div>
                                 <button
@@ -2588,27 +2525,43 @@ export default function WorkspacePage({ user, onLogout }) {
                                 </button>
                               </div>
 
-                              {/* Result Table */}
-                              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
-                                <table className="w-full text-left text-[12.5px]">
-                                  <thead className="border-b border-slate-100 bg-[#f8fafc] text-[11.5px] font-bold text-slate-700">
-                                    <tr>
-                                      {item.columns.map((col, cIdx) => (
-                                        <th key={cIdx} className="px-3.5 py-2.5 capitalize">{col.replace(/_/g, ' ')}</th>
-                                      ))}
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-slate-100 text-slate-800">
-                                    {item.rows.map((row, rIdx) => (
-                                      <tr key={rIdx} className="hover:bg-purple-50/40 transition-colors">
-                                        {row.map((cell, cIdx) => (
-                                          <td key={cIdx} className="px-3.5 py-2.5 font-medium">{cell}</td>
+                              {/* Result Table or Error */}
+                              {isFailed ? (
+                                <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-[12.5px] text-rose-800">
+                                  <div className="flex items-center gap-2 font-bold text-rose-900 mb-1">
+                                    <AlertCircle size={14} className="text-rose-600" />
+                                    <span>Query Execution Error</span>
+                                  </div>
+                                  <p className="font-mono text-[11.5px] text-rose-700">
+                                    {item.errorMessage || item.error_message || 'The database failed to execute this query.'}
+                                  </p>
+                                </div>
+                              ) : item.columns && item.columns.length > 0 && item.rows && item.rows.length > 0 ? (
+                                <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
+                                  <table className="w-full text-left text-[12.5px]">
+                                    <thead className="border-b border-slate-100 bg-[#f8fafc] text-[11.5px] font-bold text-slate-700">
+                                      <tr>
+                                        {item.columns.map((col, cIdx) => (
+                                          <th key={cIdx} className="px-3.5 py-2.5 capitalize">{col.replace(/_/g, ' ')}</th>
                                         ))}
                                       </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 text-slate-800">
+                                      {item.rows.map((row, rIdx) => (
+                                        <tr key={rIdx} className="hover:bg-purple-50/40 transition-colors">
+                                          {row.map((cell, cIdx) => (
+                                            <td key={cIdx} className="px-3.5 py-2.5 font-medium">{cell}</td>
+                                          ))}
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              ) : (
+                                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-4 text-center text-[12px] text-slate-500">
+                                  No preview records available for this query execution.
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
