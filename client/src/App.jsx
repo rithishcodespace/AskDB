@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { setUser, clearUser } from './store/authSlice';
+import { purgePersistedState } from './store';
 import AuthPage from './AuthPage';
 import WorkspacePage from './WorkspacePage';
 import postgresLogo from './assets/postgres-exact-tight.png';
@@ -196,7 +197,9 @@ export default function App() {
             }
           }
         } else if (res.status === 401) {
+          // JWT expired or invalid: cleanly purge redux persist data and reset
           dispatch(clearUser());
+          await purgePersistedState();
           if (window.location.hash.startsWith('#workspace')) {
             setCurrentPage('landing');
             window.location.hash = '';
@@ -274,6 +277,7 @@ export default function App() {
       console.warn('Logout request failed:', e);
     }
     dispatch(clearUser());
+    await purgePersistedState();
     setCurrentPage('landing');
     window.location.hash = '';
     window.history.pushState(null, '', window.location.pathname);

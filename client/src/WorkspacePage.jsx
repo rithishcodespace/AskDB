@@ -276,6 +276,10 @@ export default function WorkspacePage({ user, onLogout }) {
         credentials: 'include',
         headers
       });
+      if (res.status === 401) {
+        if (onLogout) onLogout();
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         setConnections(Array.isArray(data?.connections) ? data.connections : []);
@@ -450,6 +454,10 @@ export default function WorkspacePage({ user, onLogout }) {
         headers,
         credentials: 'include'
       });
+      if (res.status === 401) {
+        if (onLogout) onLogout();
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         if (data?.connection) {
@@ -490,6 +498,10 @@ export default function WorkspacePage({ user, onLogout }) {
         headers,
         credentials: 'include'
       });
+      if (res.status === 401) {
+        if (onLogout) onLogout();
+        return;
+      }
       if (res.ok) {
         setConnections(prev => prev.filter(c => c.id !== conn.id && c.dbId !== conn.dbId));
         if (connectedDb && (connectedDb.id === conn.id || connectedDb.dbId === conn.dbId || connectedDb.name === conn.name)) {
@@ -624,6 +636,10 @@ export default function WorkspacePage({ user, onLogout }) {
         credentials: 'include',
         body: JSON.stringify(payload)
       });
+      if (res.status === 401) {
+        if (onLogout) onLogout();
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         if (data?.connection) {
@@ -728,6 +744,10 @@ export default function WorkspacePage({ user, onLogout }) {
         credentials: 'include',
         headers
       });
+      if (res.status === 401) {
+        if (onLogout) onLogout();
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         const rawList = Array.isArray(data?.history)
@@ -951,6 +971,10 @@ export default function WorkspacePage({ user, onLogout }) {
           connectionId: connectedDb?.id || null
         })
       });
+      if (res.status === 401) {
+        if (onLogout) onLogout();
+        return;
+      }
       if (res.ok) {
         const json = await res.json();
         if (json?.data) {
