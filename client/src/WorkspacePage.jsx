@@ -102,11 +102,11 @@ const DbDiscsIcon = ({ size = 18 }) => (
 export default function WorkspacePage({ user, onLogout }) {
   const reduxUser = useSelector((state) => state.auth?.user);
   const activeUser = reduxUser || user;
-  const displayName = activeUser?.name || "Rithish S";
-  const displayEmail = activeUser?.email || "rithish@askdb.ai";
+  const displayName = activeUser?.name || (activeUser?.email ? activeUser.email.split('@')[0] : "User");
+  const displayEmail = activeUser?.email || "";
   const displayPicture = activeUser?.picture || null;
   const userInitials = (() => {
-    if (!displayName) return "RS";
+    if (!displayName) return "U";
     const parts = displayName.trim().split(/\s+/);
     if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
@@ -232,73 +232,12 @@ export default function WorkspacePage({ user, onLogout }) {
     }
   ]);
 
-  // Connections List State
-  const [connections, setConnections] = useState([
-    {
-      id: 'conn-1',
-      name: "HEMANTHSV31's Org",
-      dbName: 'company_db',
-      type: 'PostgreSQL',
-      database: 'company_db',
-      username: 'neondb_owner',
-      host: 'localhost',
-      port: '5432',
-      password: 'npg_8KjW9xLpQz2v'
-    },
-    {
-      id: 'conn-2',
-      name: "rithishcodespace's Org",
-      dbName: 'ecommerce_prod',
-      type: 'MySQL',
-      database: 'ecommerce_store',
-      username: 'admin_user',
-      host: 'localhost',
-      port: '3306',
-      password: 'mysql_secure_pass_44'
-    },
-    {
-      id: 'conn-3',
-      name: 'analytics_local',
-      dbName: 'analytics_db',
-      type: 'SQLite',
-      database: 'analytics.sqlite',
-      filePath: '/var/data/analytics.sqlite',
-      host: '/var/data/analytics.sqlite',
-      port: 'File',
-      password: ''
-    }
-  ]);
+  // Connections List State (Loaded dynamically from GET /api/connections/my_connections - NO static data)
+  const [connections, setConnections] = useState([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedConnection, setSelectedConnection] = useState(() => {
-    if (window.location.hash.includes('details=sqlite')) {
-      return {
-        id: 'conn-3',
-        name: 'analytics_local',
-        dbName: 'analytics_db',
-        type: 'SQLite',
-        database: 'analytics.sqlite',
-        filePath: '/var/data/analytics.sqlite',
-        host: '/var/data/analytics.sqlite',
-        port: 'File',
-        password: ''
-      };
-    }
-    if (window.location.hash.includes('details=true')) {
-      return {
-        id: 'conn-1',
-        name: "HEMANTHSV31's Org",
-        dbName: 'company_db',
-        type: 'PostgreSQL',
-        database: 'company_db',
-        username: 'neondb_owner',
-        host: 'localhost',
-        port: '5432',
-        password: 'npg_8KjW9xLpQz2v'
-      };
-    }
-    return null;
-  });
+  const [selectedConnection, setSelectedConnection] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(() => {
     return window.location.hash.includes('create=true');
   });
@@ -306,50 +245,42 @@ export default function WorkspacePage({ user, onLogout }) {
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
   // Create Connection Form State
-  const [createMode, setCreateMode] = useState(() => {
-    return window.location.hash.includes('mode=manual') ? 'manual' : 'string';
-  });
+  const [createMode, setCreateMode] = useState('string');
   const [createUri, setCreateUri] = useState('');
-  const [createError, setCreateError] = useState(() => {
-    if (window.location.hash.includes('reject=true')) {
-      return 'Unsupported database "mongodb". AskDB only supports PostgreSQL, MySQL, and SQLite.';
-    }
-    return '';
-  });
-  const [createManual, setCreateManual] = useState(() => {
-    const isSqlite = window.location.hash.includes('engine=sqlite');
-    return {
-      engine: isSqlite ? 'sqlite' : 'postgresql',
-      name: isSqlite ? 'analytics_local' : '',
-      host: 'localhost',
-      port: isSqlite ? 'File' : '5432',
-      database: isSqlite ? 'analytics.sqlite' : '',
-      filePath: '/var/data/analytics.sqlite',
-      username: '',
-      password: '',
-      ssl: true,
-      pooling: true
-    };
+  const [createError, setCreateError] = useState('');
+  const [createManual, setCreateManual] = useState({
+    engine: 'postgresql',
+    name: '',
+    host: 'localhost',
+    port: '5432',
+    database: '',
+    filePath: '/var/data/analytics.sqlite',
+    username: '',
+    password: '',
+    ssl: true,
+    pooling: true
   });
   const [connectionName, setConnectionName] = useState('');
 
   // Fetch connections from backend API
-  useEffect(() => {
-    const fetchConnections = async () => {
-      try {
-        const res = await fetch('/api/connections/my_connections', {
-          credentials: 'include'
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.connections && data.connections.length > 0) {
-            setConnections(data.connections);
-          }
-        }
-      } catch (err) {
-        console.warn('Failed to load connections from /api/connections/my_connections:', err);
+  const fetchConnections = async () => {
+    setConnectionsLoading(true);
+    try {
+      const res = await fetch('/api/connections/my_connections', {
+        credentials: 'include'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setConnections(Array.isArray(data?.connections) ? data.connections : []);
       }
-    };
+    } catch (err) {
+      console.warn('Failed to load connections from /api/connections/my_connections:', err);
+    } finally {
+      setConnectionsLoading(false);
+    }
+  };
+
+  useEffect(() => {
     fetchConnections();
   }, [activeTab]);
 
@@ -1481,15 +1412,37 @@ export default function WorkspacePage({ user, onLogout }) {
                 {chatHistory.map((item) => (
                   <div key={item.id} className="space-y-4">
                     
-                    {/* User Question Bubble */}
+                    {/* User Question Bubble with Dynamic Profile Picture */}
                     <div className="flex justify-end">
                       <div className="flex items-start gap-2.5 max-w-[70%]">
                         <div className="rounded-2xl bg-[#ede9fe] px-4 py-3 text-[14px] font-medium text-purple-950 shadow-2xs">
                           {item.question}
                         </div>
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white font-bold text-[12px]">
-                          RS
-                        </div>
+                        {displayPicture ? (
+                          <div className="relative h-8 w-8 shrink-0">
+                            <img
+                              src={displayPicture}
+                              alt={displayName}
+                              className="h-8 w-8 rounded-full object-cover border border-purple-200 shadow-2xs"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                                if (e.currentTarget.nextSibling) {
+                                  e.currentTarget.nextSibling.style.display = 'flex';
+                                }
+                              }}
+                            />
+                            <div
+                              style={{ display: 'none' }}
+                              className="h-8 w-8 rounded-full bg-indigo-600 text-white font-bold text-[12px] items-center justify-center shadow-2xs"
+                            >
+                              {userInitials}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white font-bold text-[12px] shadow-2xs">
+                            {userInitials}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1733,35 +1686,44 @@ export default function WorkspacePage({ user, onLogout }) {
           {/* VIEW B: CONNECTIONS (Image 1 & Image 2 implementation)   */}
           {/* -------------------------------------------------------- */}
           {activeTab === 'connections' && (
-            <div className="mx-auto max-w-[960px] space-y-6">
+            <div className="w-full max-w-[1400px] mx-auto space-y-7">
               
               {/* Page Title & Subtitle */}
-              <div>
-                <h2 className="text-[26px] font-extrabold tracking-tight text-slate-900">
-                  Your connections
-                </h2>
-                <p className="text-[14px] text-slate-500 mt-1">
-                  Manage, inspect, and connect databases to your AskDB workspace.
-                </p>
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2 border-b border-slate-100">
+                <div>
+                  <h2 className="text-[28px] font-extrabold tracking-tight text-slate-900">
+                    Your connections
+                  </h2>
+                  <p className="text-[14.5px] text-slate-500 mt-1">
+                    Manage, inspect, and connect databases to your AskDB workspace.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-50 border border-purple-100/80 px-3.5 py-1 text-[12.5px] font-semibold text-purple-700">
+                    <span className="h-2 w-2 rounded-full bg-purple-600" />
+                    <span>{connections.length} {connections.length === 1 ? 'Connection' : 'Connections'}</span>
+                  </span>
+                </div>
               </div>
 
               {/* Action Bar matching Image 1: Search on left, Create connection on right */}
-              <div className="flex items-center justify-between gap-4 pt-1">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
                 
-                {/* Search input matching Image 1 */}
-                <div className="relative w-full max-w-[340px]">
-                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                {/* Search input with comfortable responsive width */}
+                <div className="relative w-full sm:max-w-md">
+                  <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search for an organization or database..."
-                    className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-4 py-2 text-[13px] text-slate-800 placeholder-slate-400 shadow-2xs focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 py-2.5 text-[13.5px] text-slate-800 placeholder-slate-400 shadow-2xs focus:border-indigo-500 focus:outline-none transition-colors"
                   />
                   {searchQuery && (
                     <button
                       onClick={() => setSearchQuery('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
                     >
                       <X size={14} />
                     </button>
@@ -1774,15 +1736,15 @@ export default function WorkspacePage({ user, onLogout }) {
                     setCreateError('');
                     setShowCreateModal(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 px-4 py-2 text-[13.5px] font-semibold text-white shadow-xs transition-all cursor-pointer shrink-0"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-700 active:bg-purple-800 px-5 py-2.5 text-[14px] font-semibold text-white shadow-xs hover:shadow transition-all cursor-pointer shrink-0"
                 >
-                  <Plus size={16} strokeWidth={2.5} />
+                  <Plus size={17} strokeWidth={2.4} />
                   <span>Create connection</span>
                 </button>
               </div>
 
-              {/* Connections Grid matching Image 1 cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              {/* Connections Grid: 1 col on mobile, 2 cols on tablet, 3 cols on desktop */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
                 {connections
                   .filter(c => 
                     (c.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
@@ -1795,43 +1757,43 @@ export default function WorkspacePage({ user, onLogout }) {
                       <div
                         key={conn.id}
                         onClick={() => handleOpenDetails(conn)}
-                        className={`group flex items-center justify-between p-4 rounded-2xl border transition-all cursor-pointer ${
+                        className={`group flex items-center justify-between p-5 rounded-2xl border transition-all cursor-pointer ${
                           isCurrent
                             ? 'border-emerald-300 bg-emerald-50/20 shadow-xs hover:border-emerald-400'
                             : 'border-slate-200/90 bg-white hover:border-indigo-300 hover:shadow-md'
                         }`}
                       >
-                        <div className="flex items-center gap-3.5">
+                        <div className="flex items-center gap-4 min-w-0">
                           {/* Engine Icon */}
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/70 shadow-2xs group-hover:scale-105 transition-transform">
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/70 shadow-2xs group-hover:scale-105 transition-transform">
                             {conn.type === 'PostgreSQL' && (
-                              <img src={postgresLogo} alt="PostgreSQL" className="h-6 w-6 object-contain" />
+                              <img src={postgresLogo} alt="PostgreSQL" className="h-7 w-7 object-contain" />
                             )}
                             {conn.type === 'MySQL' && (
-                              <img src={mysqlLogo} alt="MySQL" className="h-6 w-6 object-contain" />
+                              <img src={mysqlLogo} alt="MySQL" className="h-7 w-7 object-contain" />
                             )}
                             {conn.type === 'SQLite' && (
-                              <SQLiteIcon size={24} />
+                              <SQLiteIcon size={26} />
                             )}
                           </div>
 
                           {/* Info Text */}
-                          <div>
+                          <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <h4 className="text-[14.5px] font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
+                              <h4 className="text-[15px] font-bold text-slate-900 group-hover:text-indigo-600 transition-colors truncate">
                                 {conn.name || conn.database_name || conn.database}
                               </h4>
                             </div>
-                            <p className="text-[12px] text-slate-500 mt-0.5">
+                            <p className="text-[12.5px] text-slate-500 mt-0.5 truncate">
                               {conn.type === 'SQLite' ? (conn.filePath || conn.host || conn.database) : `${conn.type} · ${conn.database || conn.database_name}`}
                             </p>
                           </div>
                         </div>
 
                         {/* Status Badge */}
-                        <div>
+                        <div className="shrink-0 ml-3">
                           {isCurrent ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11.5px] font-bold text-emerald-700 shadow-2xs">
                               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                               <span>Connected</span>
                             </span>
@@ -1841,7 +1803,7 @@ export default function WorkspacePage({ user, onLogout }) {
                                 e.stopPropagation();
                                 handleOpenDetails(conn);
                               }}
-                              className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors"
+                              className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-[11.5px] font-semibold text-slate-600 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors shadow-2xs"
                             >
                               <span>Details →</span>
                             </span>
@@ -1851,6 +1813,15 @@ export default function WorkspacePage({ user, onLogout }) {
                     );
                   })}
               </div>
+
+              {/* Empty Search Result */}
+              {connections.filter(c => (c.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || (c.database || c.database_name || '').toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
+                <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                  <Database size={32} className="mx-auto text-slate-400 mb-2.5" />
+                  <p className="text-[15px] font-bold text-slate-700">No connections match "{searchQuery}"</p>
+                  <p className="text-[13px] text-slate-500 mt-1">Try searching with a different keyword or create a new database connection.</p>
+                </div>
+              )}
 
               {/* Empty Search Result */}
               {connections.filter(c => c.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
@@ -2349,7 +2320,7 @@ export default function WorkspacePage({ user, onLogout }) {
             const paginatedHistory = filteredHistory.slice(startIdx, endIdx);
 
             return (
-              <div className="mx-auto max-w-[920px] space-y-6">
+              <div className="w-full max-w-[1400px] mx-auto space-y-6">
                 
                 {/* Header with Title & Search Input */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
