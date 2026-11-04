@@ -9,6 +9,7 @@ const authRoutes = require("./routes/authRoutes");
 const chatRoutes = require("./routes/chatRoutes");
 const connectionRoutes = require("./routes/connectionRoutes");
 const historyRoutes = require("./routes/historyRoutes");
+const schemaRoutes = require("./routes/schemaRoutes");
 const {pool, connectDb} = require("../src/configs/database");
 const PORT = process.env.PORT || 3000;
 
@@ -47,6 +48,9 @@ app.use("/api/connections", connectionRoutes);
 
 // Query History Routes
 app.use("/api/history", historyRoutes);
+
+// Schema Routes
+app.use("/api/schema", schemaRoutes);
 
 // 404 handler for unmatched API routes
 app.use((req, res, next) => {
