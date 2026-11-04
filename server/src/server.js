@@ -6,6 +6,7 @@ const morgan = require("morgan");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const authRoutes = require("./routes/authRoutes");
+const chatRoutes = require("./routes/chatRoutes");
 const {pool, connectDb} = require("../src/configs/database");
 const PORT = process.env.PORT || 3000;
 
@@ -35,6 +36,9 @@ app.get("/health", (req,res, next) => {
 
 // Auth Routes (Google Login)
 app.use("/api/auth", authRoutes);
+
+// Chat Routes
+app.use("/api/chat", chatRoutes);
 
 // 404 handler for unmatched API routes
 app.use((req, res, next) => {

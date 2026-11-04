@@ -34,6 +34,7 @@ import {
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
 import SchemaVisualizer from './SchemaVisualizer';
+import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 
 // Stylized AskDB C-Ring Gradient Logo matching Landing Page & Auth Page
 const AskDBIcon = ({ size = 28 }) => (
@@ -122,6 +123,20 @@ export default function WorkspacePage({ user, onLogout }) {
     if (hash.includes('history')) return 'history';
     return 'chat';
   });
+
+  // Check for prefers-reduced-motion accessibility preference
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = (e) => setPrefersReducedMotion(e.matches);
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
   const [userMenuOpen, setUserMenuOpen] = useState(() => {
     return window.location.hash.includes('usermenu=open');
   });
@@ -532,6 +547,13 @@ export default function WorkspacePage({ user, onLogout }) {
     return [];
   });
   const [copiedId, setCopiedId] = useState(null);
+  const chatEndRef = useRef(null);
+
+  useEffect(() => {
+    if (chatHistory.length > 0) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [chatHistory]);
 
   // View mode per message ID: 'result' (default) or 'sql' (replaces current result with SQL query)
   const [chatViewModeMap, setChatViewModeMap] = useState(() => {
@@ -833,9 +855,10 @@ export default function WorkspacePage({ user, onLogout }) {
     ]);
   };
 
-  const executeQuestion = (queryText) => {
+  const executeQuestion = async (queryText) => {
     const text = (queryText || '').trim();
     if (!text) return;
+    setInputQuestion('');
 
     const qLower = text.toLowerCase();
     let sql = `SELECT department, AVG(salary) AS average_salary, COUNT(*) AS headcount, location\nFROM employees\nGROUP BY department, location\nORDER BY average_salary DESC;`;
@@ -883,11 +906,35 @@ export default function WorkspacePage({ user, onLogout }) {
       ];
     }
 
+    let latency = '14ms';
+
+    try {
+      const res = await fetch('/api/chat/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: text,
+          connectionId: connectedDb?.id || null
+        })
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.data) {
+          if (json.data.sql) sql = json.data.sql;
+          if (json.data.columns) cols = json.data.columns;
+          if (json.data.rows) rows = json.data.rows;
+          if (json.data.executionTimeMs) latency = `${json.data.executionTimeMs}ms`;
+        }
+      }
+    } catch (e) {
+      // Fallback kept optimistic
+    }
+
     const newQuery = {
       id: Date.now().toString(),
       question: text,
       sql,
-      time: '14ms',
+      time: latency,
       columns: cols,
       rows
     };
@@ -899,14 +946,13 @@ export default function WorkspacePage({ user, onLogout }) {
         prompt: text,
         sql,
         time: 'Just now',
-        latency: '14ms',
+        latency,
         status: 'Success',
         columns: cols,
         rows
       },
       ...prev
     ]);
-    setInputQuestion('');
   };
 
   const handleSendQuestion = (e) => {
@@ -1232,22 +1278,33 @@ export default function WorkspacePage({ user, onLogout }) {
         {/* ======================================================== */}
         {/* 3. TAB CONTENT VIEWS                                     */}
         {/* ======================================================== */}
-        <main className="flex-1 overflow-y-auto bg-white p-6 lg:p-8">
+        <main className={`flex-1 bg-white relative flex flex-col min-w-0 ${activeTab === 'chat' ? 'overflow-hidden p-0' : 'overflow-y-auto p-6 lg:p-8'}`}>
 
           {/* -------------------------------------------------------- */}
           {/* VIEW A: CHAT (Default view matching user's screenshot)    */}
           {/* -------------------------------------------------------- */}
           {activeTab === 'chat' && (
-            <div className="mx-auto flex h-full max-w-[960px] flex-col justify-between">
+            <div className="flex-1 flex flex-col h-full w-full overflow-hidden">
               
-              {/* Message Feed Area */}
-              <div className="flex-1 space-y-6 pb-6 overflow-y-auto">
-                
-                {/* Empty State when no messages yet: Clean canvas matching screenshot */}
-                {chatHistory.length === 0 && (
-                  <div className="flex flex-col items-center justify-center h-full min-h-[360px] text-center px-4">
-                    <div className="w-14 h-14 rounded-2xl bg-purple-50 flex items-center justify-center text-purple-600 mb-4 shadow-xs">
-                      <Sparkles size={28} />
+              {/* Message Feed Area: Full-width container so scrollbar sits at laptop right edge (like ChatGPT) */}
+              <div className="flex-1 overflow-y-auto w-full">
+                <div className={`mx-auto max-w-[960px] px-4 sm:px-6 lg:px-8 pt-6 pb-6 space-y-6 min-h-full flex flex-col ${chatHistory.length === 0 ? 'justify-center' : 'justify-start'}`}>
+
+                  {/* Empty State when no messages yet: Clean canvas with Purple Lottie Animation */}
+                  {chatHistory.length === 0 && (
+                    <div className="flex flex-col items-center justify-center text-center px-4 py-8">
+                    {/* AskDB Purple Chatbot Lottie Animation */}
+                    <div 
+                      className="w-[190px] h-[160px] sm:w-[240px] sm:h-[195px] flex items-center justify-center mb-3 mx-auto"
+                      aria-label="AskDB AI Assistant animation"
+                    >
+                      <DotLottieReact
+                        src="/animations/askdb-chatbot-purple.json"
+                        autoplay={!prefersReducedMotion}
+                        loop={!prefersReducedMotion}
+                        speed={0.8}
+                        className="w-full h-full object-contain pointer-events-none"
+                      />
                     </div>
                     <h3 className="text-[20px] font-extrabold text-slate-900 mb-2">
                       Ask your data in Plain English
@@ -1499,28 +1556,33 @@ export default function WorkspacePage({ user, onLogout }) {
                   </div>
                 ))}
 
+                  {/* Invisible scroll target anchor */}
+                  <div ref={chatEndRef} />
+                </div>
               </div>
 
-              {/* Bottom Natural Language Query Input */}
-              <div className="pt-2">
-                <form 
-                  onSubmit={handleSendQuestion}
-                  className="relative flex items-center rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100 transition-all"
-                >
-                  <input
-                    type="text"
-                    value={inputQuestion}
-                    onChange={(e) => setInputQuestion(e.target.value)}
-                    placeholder={connectedDb ? `Ask anything about ${connectedDb.name}... (e.g. 'Show total revenue this quarter')` : "Ask your data in plain English..."}
-                    className="w-full bg-transparent px-3 py-2 text-[14px] text-slate-800 placeholder-slate-400 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 active:scale-95 transition-all cursor-pointer"
+              {/* Bottom Natural Language Query Input pinned at bottom with centered max-w-[960px] */}
+              <div className="w-full shrink-0 bg-white px-4 sm:px-6 lg:px-8 pb-6 pt-2">
+                <div className="mx-auto max-w-[960px]">
+                  <form 
+                    onSubmit={handleSendQuestion}
+                    className="relative flex items-center rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100 transition-all"
                   >
-                    <Send size={15} />
-                  </button>
-                </form>
+                    <input
+                      type="text"
+                      value={inputQuestion}
+                      onChange={(e) => setInputQuestion(e.target.value)}
+                      placeholder={connectedDb ? `Ask anything about ${connectedDb.name}... (e.g. 'Show total revenue this quarter')` : "Ask your data in plain English..."}
+                      className="w-full bg-transparent px-3 py-2 text-[14px] text-slate-800 placeholder-slate-400 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <Send size={15} />
+                    </button>
+                  </form>
+                </div>
               </div>
 
             </div>
@@ -1565,13 +1627,13 @@ export default function WorkspacePage({ user, onLogout }) {
                   )}
                 </div>
 
-                {/* + Create connection button matching Image 1 */}
+                {/* + Create connection button */}
                 <button
                   onClick={() => {
                     setCreateError('');
                     setShowCreateModal(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-[13.5px] font-semibold text-white shadow-xs transition-all cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 px-4 py-2 text-[13.5px] font-semibold text-white shadow-xs transition-all cursor-pointer shrink-0"
                 >
                   <Plus size={16} strokeWidth={2.5} />
                   <span>Create connection</span>
@@ -1835,7 +1897,7 @@ export default function WorkspacePage({ user, onLogout }) {
                         <button
                           type="button"
                           onClick={() => handleConnectConnection(selectedConnection)}
-                          className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2 text-[13px] font-semibold text-white shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                          className="rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2 text-[13px] font-semibold text-white shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
                         >
                           <Check size={14} />
                           <span>Connect</span>
@@ -2080,7 +2142,7 @@ export default function WorkspacePage({ user, onLogout }) {
                         </button>
                         <button
                           type="submit"
-                          className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 text-[13px] font-semibold shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                          className="rounded-xl bg-purple-600 hover:bg-purple-700 text-white px-5 py-2 text-[13px] font-semibold shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
                         >
                           <Check size={14} />
                           <span>Connect & Save</span>

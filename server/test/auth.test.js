@@ -32,6 +32,7 @@ describe("Google OAuth 2.0 Authorization Code Flow & JWT Cookie Authentication",
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
+    await pool.end();
   });
 
   test("1. Direct verification route POST /api/auth/google is removed (returns 404)", async () => {
