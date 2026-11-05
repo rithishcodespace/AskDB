@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { clearUser } from './store/authSlice';
+import { setConnectedConnection, clearConnectedConnection } from './store/connectionSlice';
 import {
   Menu,
   MessageSquare,
@@ -103,6 +104,7 @@ const DbDiscsIcon = ({ size = 18 }) => (
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 export default function WorkspacePage({ user, onLogout }) {
+  const dispatch = useDispatch();
   const reduxUser = useSelector((state) => state.auth?.user);
   const activeUser = reduxUser || user;
   const displayName = activeUser?.name || (activeUser?.email ? activeUser.email.split('@')[0] : "User");
@@ -203,19 +205,31 @@ export default function WorkspacePage({ user, onLogout }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Connected Database State (null by default; or object when connected)
-  const [connectedDb, setConnectedDb] = useState(() => {
-    if (window.location.hash.includes('connected=true')) {
-      return {
+  // Connected Database State stored in Redux (persisted & synced globally)
+  const reduxConnectedDb = useSelector((state) => state.connection?.currentConnection);
+  const connectedDb = reduxConnectedDb;
+
+  const setConnectedDb = (conn) => {
+    if (conn) {
+      dispatch(setConnectedConnection(conn));
+    } else {
+      dispatch(clearConnectedConnection());
+    }
+  };
+
+  useEffect(() => {
+    if (!reduxConnectedDb && window.location.hash.includes('connected=true')) {
+      dispatch(setConnectedConnection({
+        id: 'conn-1',
+        dbId: 1,
         name: 'company_db',
         type: 'PostgreSQL',
         host: 'db.askdb.internal:5432',
         tables: 14,
         rows: '42,850'
-      };
+      }));
     }
-    return null;
-  });
+  }, [reduxConnectedDb, dispatch]);
 
   // Notifications State
   const [notifications, setNotifications] = useState([
@@ -251,6 +265,7 @@ export default function WorkspacePage({ user, onLogout }) {
   const [createMode, setCreateMode] = useState('string');
   const [createUri, setCreateUri] = useState('');
   const [createError, setCreateError] = useState('');
+  const [createLoading, setCreateLoading] = useState(false);
   const [createManual, setCreateManual] = useState({
     engine: 'postgresql',
     name: '',
@@ -519,6 +534,7 @@ export default function WorkspacePage({ user, onLogout }) {
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
     setCreateError('');
+    setCreateLoading(true);
 
     let payload = {};
     let finalConn = null;
@@ -527,6 +543,7 @@ export default function WorkspacePage({ user, onLogout }) {
       const check = validateEngine(createUri);
       if (!check.valid) {
         setCreateError(check.error);
+        setCreateLoading(false);
         return;
       }
 
@@ -563,11 +580,13 @@ export default function WorkspacePage({ user, onLogout }) {
       const check = validateEngine(createManual.engine);
       if (!check.valid) {
         setCreateError(check.error);
+        setCreateLoading(false);
         return;
       }
 
       if (!createManual.database.trim()) {
         setCreateError('Database name is required.');
+        setCreateLoading(false);
         return;
       }
 
@@ -631,7 +650,7 @@ export default function WorkspacePage({ user, onLogout }) {
     try {
       const headers = { 'Content-Type': 'application/json' };
       if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
-      const res = await fetch(`${API_URL}/api/connections`, {
+      const res = await fetch(`${API_URL}/api/connections/create`, {
         method: 'POST',
         headers,
         credentials: 'include',
@@ -641,28 +660,34 @@ export default function WorkspacePage({ user, onLogout }) {
         if (onLogout) onLogout();
         return;
       }
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.connection) {
-          finalConn = {
-            ...finalConn,
-            ...data.connection,
-            id: data.connection.id || finalConn.id,
-            dbId: data.connection.dbId,
-            name: data.connection.name || finalConn.name,
-            database: data.connection.database_name || finalConn.database
-          };
-        }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCreateError(data?.message || data?.error || 'Database connection test failed. Could not establish connection.');
+        return;
       }
+
+      if (data?.connection) {
+        finalConn = {
+          ...finalConn,
+          ...data.connection,
+          id: data.connection.id || finalConn.id,
+          dbId: data.connection.dbId,
+          name: data.connection.name || finalConn.name,
+          database: data.connection.database_name || finalConn.database
+        };
+      }
+
+      await fetchConnections();
+      await handleConnectConnection(finalConn);
+      setConnectionName('');
+      setCreateUri('');
+      setShowCreateModal(false);
     } catch (err) {
       console.warn('API create connection error:', err);
+      setCreateError(err.message || 'Network error while creating database connection.');
+    } finally {
+      setCreateLoading(false);
     }
-
-    await fetchConnections();
-    handleConnectConnection(finalConn);
-    setConnectionName('');
-    setCreateUri('');
-    setShowCreateModal(false);
   };
 
   // Chat & Query State
@@ -1249,99 +1274,99 @@ export default function WorkspacePage({ user, onLogout }) {
             </div>
           </div>
 
-          {/* Right: + Connect Database (or Connected DB indicator) - Displayed on Chat & Schema Explorer */}
+          {/* Right: + Connect Database (or Connected DB indicator) */}
           <div className="flex items-center gap-3">
-            {(activeTab === 'chat' || activeTab === 'schema') && (
-              !connectedDb ? (
+            {!connectedDb && (activeTab === 'chat' || activeTab === 'schema') && (
+              <button
+                onClick={() => setActiveTab('connections')}
+                className="inline-flex items-center gap-1.5 rounded-full border border-indigo-600 bg-white px-5 py-2 text-[13.5px] font-medium text-indigo-600 hover:bg-indigo-50/60 active:bg-indigo-100 transition-all cursor-pointer"
+              >
+                <Plus size={15} strokeWidth={2.2} />
+                <span>Connect Database</span>
+              </button>
+            )}
+
+            {connectedDb && (activeTab === 'chat' || activeTab === 'schema' || activeTab === 'history') && (
+              /* If CONNECTED: Show connected db name with live status (on Chat, Schema, and Query History) */
+              <div ref={dbDropdownRef} className="relative">
                 <button
-                  onClick={() => setActiveTab('connections')}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-indigo-600 bg-white px-5 py-2 text-[13.5px] font-medium text-indigo-600 hover:bg-indigo-50/60 active:bg-indigo-100 transition-all cursor-pointer"
+                  onClick={() => setDbDropdownOpen(!dbDropdownOpen)}
+                  className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-[13px] font-semibold text-slate-800 shadow-2xs hover:border-slate-300 hover:bg-slate-50 transition-all cursor-pointer"
                 >
-                  <Plus size={15} strokeWidth={2.2} />
-                  <span>Connect Database</span>
+                  <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                  
+                  {connectedDb.type === 'PostgreSQL' && (
+                    <img src={postgresLogo} alt="PostgreSQL" className="h-[17px] w-[17px] object-contain" />
+                  )}
+                  {connectedDb.type === 'MySQL' && (
+                    <img src={mysqlLogo} alt="MySQL" className="h-[17px] w-[17px] object-contain" />
+                  )}
+                  {connectedDb.type === 'SQLite' && (
+                    <SQLiteIcon size={16} />
+                  )}
+
+                  <span>{connectedDb.name || connectedDb.database_name || connectedDb.database}</span>
+                  <span className="text-[11.5px] font-normal text-slate-500">({connectedDb.type})</span>
+                  <ChevronDown size={14} className="text-slate-400" />
                 </button>
-              ) : (
-                /* If CONNECTED: Show connected db name with live status */
-                <div ref={dbDropdownRef} className="relative">
-                  <button
-                    onClick={() => setDbDropdownOpen(!dbDropdownOpen)}
-                    className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-[13px] font-semibold text-slate-800 shadow-2xs hover:border-slate-300 hover:bg-slate-50 transition-all cursor-pointer"
-                  >
-                    <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                    
-                    {connectedDb.type === 'PostgreSQL' && (
-                      <img src={postgresLogo} alt="PostgreSQL" className="h-[17px] w-[17px] object-contain" />
-                    )}
-                    {connectedDb.type === 'MySQL' && (
-                      <img src={mysqlLogo} alt="MySQL" className="h-[17px] w-[17px] object-contain" />
-                    )}
-                    {connectedDb.type === 'SQLite' && (
-                      <SQLiteIcon size={16} />
-                    )}
 
-                    <span>{connectedDb.name}</span>
-                    <span className="text-[11.5px] font-normal text-slate-500">({connectedDb.type})</span>
-                    <ChevronDown size={14} className="text-slate-400" />
-                  </button>
-
-                  {/* Dropdown for Connected DB */}
-                  {dbDropdownOpen && (
-                    <div className="absolute right-0 top-11 z-50 w-64 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl animate-in fade-in zoom-in-95">
-                      <div className="flex items-center gap-2 border-b border-slate-100 pb-2 mb-2">
-                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
-                          <CheckCircle2 size={16} />
-                        </div>
-                        <div>
-                          <p className="text-[13px] font-bold text-slate-900 leading-none">{connectedDb.name}</p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">{connectedDb.host}</p>
-                        </div>
+                {/* Dropdown for Connected DB */}
+                {dbDropdownOpen && (
+                  <div className="absolute right-0 top-11 z-50 w-64 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl animate-in fade-in zoom-in-95">
+                    <div className="flex items-center gap-2 border-b border-slate-100 pb-2 mb-2">
+                      <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                        <CheckCircle2 size={16} />
                       </div>
-
-                      <div className="space-y-1 text-[12px] text-slate-600 mb-3">
-                        <div className="flex justify-between">
-                          <span>Engine:</span>
-                          <span className="font-semibold text-slate-800">{connectedDb.type}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Tables:</span>
-                          <span className="font-semibold text-slate-800">{connectedDb.tables} tables</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Status:</span>
-                          <span className="font-semibold text-emerald-600">Active (SSL Encrypted)</span>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-col gap-1 border-t border-slate-100 pt-2">
-                        <button
-                          onClick={() => {
-                            setActiveTab('schema');
-                            setDbDropdownOpen(false);
-                          }}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
-                        >
-                          Explore Schema Tables →
-                        </button>
-                        <button
-                          onClick={() => {
-                            setActiveTab('connections');
-                            setDbDropdownOpen(false);
-                          }}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                        >
-                          Manage Connections
-                        </button>
-                        <button
-                          onClick={handleDisconnect}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        >
-                          Disconnect Database
-                        </button>
+                      <div>
+                        <p className="text-[13px] font-bold text-slate-900 leading-none">{connectedDb.name || connectedDb.database_name || connectedDb.database}</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">{connectedDb.host || 'Connected'}</p>
                       </div>
                     </div>
-                  )}
-                </div>
-              )
+
+                    <div className="space-y-1 text-[12px] text-slate-600 mb-3">
+                      <div className="flex justify-between">
+                        <span>Engine:</span>
+                        <span className="font-semibold text-slate-800">{connectedDb.type}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Tables:</span>
+                        <span className="font-semibold text-slate-800">{connectedDb.tables || 14} tables</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Status:</span>
+                        <span className="font-semibold text-emerald-600">Active (SSL Encrypted)</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1 border-t border-slate-100 pt-2">
+                      <button
+                        onClick={() => {
+                          setActiveTab('schema');
+                          setDbDropdownOpen(false);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
+                      >
+                        Explore Schema Tables →
+                      </button>
+                      <button
+                        onClick={() => {
+                          setActiveTab('connections');
+                          setDbDropdownOpen(false);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                      >
+                        Manage Connections
+                      </button>
+                      <button
+                        onClick={handleDisconnect}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                      >
+                        Disconnect Database
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </header>
@@ -1891,20 +1916,28 @@ export default function WorkspacePage({ user, onLogout }) {
                         (c.type || '').toLowerCase().includes(searchQuery.toLowerCase())
                       )
                       .map((conn) => {
-                        const isCurrent = connectedDb && (connectedDb.name === conn.dbName || connectedDb.name === conn.name || connectedDb.id === conn.id);
+                        const isCurrent = connectedDb && (
+                          (conn.id && connectedDb.id === conn.id) ||
+                          (conn.dbId && connectedDb.dbId === conn.dbId) ||
+                          (conn.dbId && String(connectedDb.id).replace(/^conn-/, '') === String(conn.dbId)) ||
+                          (conn.id && String(conn.id).replace(/^conn-/, '') === String(connectedDb.dbId)) ||
+                          (conn.name && connectedDb.name === conn.name)
+                        );
                         return (
                           <div
-                            key={conn.id}
+                            key={conn.id || conn.dbId}
                             onClick={() => handleOpenDetails(conn)}
                             className={`group flex items-center justify-between p-5 rounded-2xl border transition-all cursor-pointer ${
                               isCurrent
-                                ? 'border-emerald-300 bg-emerald-50/20 shadow-xs hover:border-emerald-400'
+                                ? 'border-purple-300 bg-purple-50/70 shadow-sm hover:border-purple-400 ring-2 ring-purple-200/60'
                                 : 'border-slate-200/90 bg-white hover:border-indigo-300 hover:shadow-md'
                             }`}
                           >
                             <div className="flex items-center gap-4 min-w-0">
                               {/* Engine Icon */}
-                              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/70 shadow-2xs group-hover:scale-105 transition-transform">
+                              <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border shadow-2xs group-hover:scale-105 transition-transform ${
+                                isCurrent ? 'bg-purple-100/70 border-purple-200' : 'bg-slate-50 border-slate-200/70'
+                              }`}>
                                 {conn.type === 'PostgreSQL' && (
                                   <img src={postgresLogo} alt="PostgreSQL" className="h-7 w-7 object-contain" />
                                 )}
@@ -1919,7 +1952,9 @@ export default function WorkspacePage({ user, onLogout }) {
                               {/* Info Text */}
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
-                                  <h4 className="text-[15px] font-bold text-slate-900 group-hover:text-indigo-600 transition-colors truncate">
+                                  <h4 className={`text-[15px] font-bold transition-colors truncate ${
+                                    isCurrent ? 'text-purple-950 group-hover:text-purple-700' : 'text-slate-900 group-hover:text-indigo-600'
+                                  }`}>
                                     {conn.name || conn.database_name || conn.database}
                                   </h4>
                                 </div>
@@ -1932,8 +1967,8 @@ export default function WorkspacePage({ user, onLogout }) {
                             {/* Status Badge */}
                             <div className="shrink-0 ml-3">
                               {isCurrent ? (
-                                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11.5px] font-bold text-emerald-700 shadow-2xs">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-purple-100/90 px-3 py-1 text-[11.5px] font-bold text-purple-700 shadow-2xs">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-purple-600 animate-pulse" />
                                   <span>Connected</span>
                                 </span>
                               ) : (
@@ -1942,7 +1977,7 @@ export default function WorkspacePage({ user, onLogout }) {
                                     e.stopPropagation();
                                     handleOpenDetails(conn);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-[11.5px] font-semibold text-slate-600 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors shadow-2xs"
+                                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-[11.5px] font-semibold text-slate-600 group-hover:bg-purple-50 group-hover:text-purple-600 transition-colors shadow-2xs"
                                 >
                                   <span>Details →</span>
                                 </span>
@@ -2139,7 +2174,14 @@ export default function WorkspacePage({ user, onLogout }) {
                           Close
                         </button>
 
-                        {connectedDb && (connectedDb.name === selectedConnection.dbName || connectedDb.name === selectedConnection.name) ? (
+                        {connectedDb && (
+                          (selectedConnection.id && connectedDb.id === selectedConnection.id) ||
+                          (selectedConnection.dbId && connectedDb.dbId === selectedConnection.dbId) ||
+                          (selectedConnection.dbId && String(connectedDb.id).replace(/^conn-/, '') === String(selectedConnection.dbId)) ||
+                          (selectedConnection.id && String(selectedConnection.id).replace(/^conn-/, '') === String(connectedDb.dbId)) ||
+                          connectedDb.name === selectedConnection.dbName ||
+                          connectedDb.name === selectedConnection.name
+                        ) ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -2426,10 +2468,22 @@ export default function WorkspacePage({ user, onLogout }) {
                         </button>
                         <button
                           type="submit"
-                          className="rounded-xl bg-purple-600 hover:bg-purple-700 text-white px-5 py-2 text-[13px] font-semibold shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                          disabled={createLoading}
+                          className={`rounded-xl bg-purple-600 hover:bg-purple-700 text-white px-5 py-2 text-[13px] font-semibold shadow-xs transition-all flex items-center gap-1.5 ${
+                            createLoading ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'
+                          }`}
                         >
-                          <Check size={14} />
-                          <span>Connect & Save</span>
+                          {createLoading ? (
+                            <>
+                              <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                              <span>Testing & Connecting...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Check size={14} />
+                              <span>Connect & Save</span>
+                            </>
+                          )}
                         </button>
                       </div>
 

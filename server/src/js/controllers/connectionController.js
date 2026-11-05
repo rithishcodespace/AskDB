@@ -3,9 +3,8 @@ const { pool } = require("../configs/database");
 const { pythonWorker } = require("../services/pythonWorker.service");
 const createError = require("http-errors");
 
-/**
- * Parses connection URI strings (postgresql, mysql, sqlite)
- */
+// Parses connection URI strings (postgresql, mysql, sqlite)
+
 const parseConnectionString = (uri) => {
   const raw = String(uri || "").trim();
 
@@ -140,7 +139,6 @@ const formatConnectionResponse = (row) => ({
  * - Save connection metadata in existing application database.
  * - Associate with authenticated user_id or server-generated guest session ID.
  * - Never trust client-provided user ID.
- * - Never expose credentials to frontend.
  * - Dispose temporary SQLAlchemy testing engine immediately.
  */
 const createConnection = async (req, res, next) => {
