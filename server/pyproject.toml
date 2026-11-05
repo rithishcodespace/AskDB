@@ -8,6 +8,10 @@ dependencies = [
     "pymysql>=1.1.0",
     "psycopg[binary]>=3.1.0",
     "cryptography>=42.0.0",
+    "fastmcp<4",
+    "langchain-mcp-adapters>=0.3.1",
+    "sqlglot>=30.29.0",
+    "langchain-core>=1.7.6",
 ]
 
 [tool.pyrefly]
