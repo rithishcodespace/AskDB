@@ -170,6 +170,42 @@ flowchart TD
     END_AGENT --> EX
     EX -->|"Answer + SQL + Results + Visualization Config"| FE
 ```
+### MCP Tools
+
+```mermaid
+flowchart TD
+    A["LangGraph ReAct Agent"]
+
+    subgraph MCP["AskDB MCP Server"]
+        direction TB
+
+        subgraph SCHEMA["Schema Tools"]
+            T1["list_tables"]
+            T2["get_table_schema"]
+            T3["get_foreign_keys"]
+            T4["get_table_relationships"]
+            T5["get_table_sample"]
+        end
+
+        subgraph QUERY["Query Tools"]
+            T6["execute_readonly_query"]
+            T7["explain_query"]
+            T8["validate_sql"]
+        end
+
+        subgraph CONN["Connection Tools"]
+            T9["get_database_info"]
+            T10["test_connection"]
+        end
+    end
+
+    DB[("User Connected Database")]
+
+    A <-->|"MCP Protocol"| MCP
+    SCHEMA --> DB
+    QUERY --> DB
+    CONN --> DB
+```
 
 ### Architectural Highlights
 
