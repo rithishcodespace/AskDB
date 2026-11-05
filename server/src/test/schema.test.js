@@ -2,8 +2,8 @@ const { test, describe, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const cookieParser = require("cookie-parser");
-const schemaRoutes = require("../src/routes/schemaRoutes");
-const { pool } = require("../src/configs/database");
+const schemaRoutes = require("../js/routes/schemaRoutes");
+const { pool } = require("../js/configs/database");
 
 describe("Schema API Tests", () => {
   let app;

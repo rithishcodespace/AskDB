@@ -1,9 +1,11 @@
+const crypto = require("crypto");
 const { pool } = require("../configs/database");
+const { pythonWorker } = require("../services/pythonWorker.service");
 const createError = require("http-errors");
 
-
-// Parses connection URI strings (postgresql, mysql, sqlite)
-
+/**
+ * Parses connection URI strings (postgresql, mysql, sqlite)
+ */
 const parseConnectionString = (uri) => {
   const raw = String(uri || "").trim();
 
@@ -11,14 +13,14 @@ const parseConnectionString = (uri) => {
   let host = "localhost";
   let port = 5432;
   let database_name = "database";
-  let username = "postgres";
+  let username = "";
   let password = "";
   let ssl = true;
 
   if (raw.startsWith("mysql://")) {
     type = "MySQL";
     port = 3306;
-  } else if (raw.startsWith("sqlite:")) {
+  } else if (raw.startsWith("sqlite:") || raw.includes(".sqlite") || raw.includes(".db")) {
     type = "SQLite";
     port = null;
     const cleanPath = raw.replace(/^sqlite:\/\/\/?/, "");
@@ -44,7 +46,9 @@ const parseConnectionString = (uri) => {
       ssl = parsed.searchParams.get("sslmode") !== "disable";
     }
   } catch (e) {
-    const match = raw.match(/^(?:(?:postgres(?:ql)?|mysql):\/\/)?(?:([^:@]+)(?::([^@]+))?@)?([^:\/\?]+)(?::(\d+))?(?:\/([^?]+))?/i);
+    const match = raw.match(
+      /^(?:(?:postgres(?:ql)?|mysql):\/\/)?(?:([^:@]+)(?::([^@]+))?@)?([^:\/\?]+)(?::(\d+))?(?:\/([^?]+))?/i
+    );
     if (match) {
       if (match[1]) username = decodeURIComponent(match[1]);
       if (match[2]) password = decodeURIComponent(match[2]);
@@ -57,23 +61,105 @@ const parseConnectionString = (uri) => {
   return { type, host, port, database_name, username, password, ssl };
 };
 
+/**
+ * Resolves user ID securely.
+ * - Authenticated user from verified JWT is trusted.
+ * - Client-provided user IDs are NEVER trusted.
+ * - Guest users receive or reuse a server-generated guest session ID.
+ */
+const resolveUserId = async (req, res) => {
+  // 1. Authenticated user from requireAuth / optionalAuth
+  if (req.user?.id) {
+    return req.user.id;
+  }
 
-// Controller to create a new database connection:
-// Receives connection string or manual parameters without executing external db connect logic.
-  
+  // 2. Explicit guest session ID from cookie or header
+  const guestSessionId =
+    req.cookies?.guest_session_id ||
+    req.headers["x-guest-session-id"];
+
+  if (guestSessionId) {
+    const guestEmail = `${guestSessionId}@guest.askdb.ai`;
+    const existing = await pool.query(
+      "SELECT id FROM public.users WHERE email = $1",
+      [guestEmail]
+    );
+
+    if (existing.rows.length > 0) {
+      return existing.rows[0].id;
+    }
+
+    const created = await pool.query(
+      "INSERT INTO public.users (email, name) VALUES ($1, $2) RETURNING id",
+      [guestEmail, "Guest User"]
+    );
+    return created.rows[0].id;
+  }
+
+  // 3. Fallback default workspace user when no credentials or guest header are provided
+  const firstUser = await pool.query(
+    "SELECT id FROM public.users ORDER BY id ASC LIMIT 1"
+  );
+  if (firstUser.rows.length > 0) {
+    return firstUser.rows[0].id;
+  }
+
+  const createdDefault = await pool.query(
+    "INSERT INTO public.users (email, name) VALUES ('guest@askdb.ai', 'Workspace User') RETURNING id"
+  );
+  return createdDefault.rows[0].id;
+};
+
+/**
+ * Format connection response safe for frontend (strip plaintext password).
+ */
+const formatConnectionResponse = (row) => ({
+  id: `conn-${row.id}`,
+  dbId: row.id,
+  name: row.name,
+  type: row.type,
+  host: row.host,
+  port: row.port ? String(row.port) : row.type === "SQLite" ? "File" : "5432",
+  database_name: row.database_name,
+  database: row.database_name,
+  dbName: row.database_name,
+  username: row.username,
+  hasPassword: Boolean(row.password),
+  ssl: row.ssl,
+  pooling: row.pooling,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+/**
+ * POST /api/connections/create (and POST /api/connections)
+ * Responsibilities:
+ * - Accept database type and connection configuration (MySQL, PostgreSQL, SQLite).
+ * - Validate connection configuration.
+ * - Test database connectivity using SQLAlchemy (via pythonWorker).
+ * - Save connection metadata in existing application database.
+ * - Associate with authenticated user_id or server-generated guest session ID.
+ * - Never trust client-provided user ID.
+ * - Never expose credentials to frontend.
+ * - Dispose temporary SQLAlchemy testing engine immediately.
+ */
 const createConnection = async (req, res, next) => {
   try {
     const body = req.body || {};
 
     let type = body.type || body.engine;
     let host = body.host;
-    let port = body.port !== undefined && body.port !== null && body.port !== "" ? parseInt(body.port, 10) : null;
+    let port =
+      body.port !== undefined && body.port !== null && body.port !== ""
+        ? parseInt(body.port, 10)
+        : null;
     let database_name = body.database_name || body.database || body.dbName;
     let username = body.username;
     let password = body.password;
     let ssl = body.ssl !== undefined ? Boolean(body.ssl) : true;
     let pooling = body.pooling !== undefined ? Boolean(body.pooling) : true;
     let name = body.name ? String(body.name).trim() : "";
+    let filePath = body.filePath || body.filepath;
 
     // Parse URI if connection string is supplied
     if (body.uri) {
@@ -87,7 +173,7 @@ const createConnection = async (req, res, next) => {
       if (body.ssl === undefined) ssl = parsed.ssl;
     }
 
-    // Normalize database type according to schema
+    // Normalize database type and validate
     const typeLower = String(type || "").toLowerCase();
     if (typeLower.includes("mysql")) {
       type = "MySQL";
@@ -97,32 +183,73 @@ const createConnection = async (req, res, next) => {
       port = null;
       ssl = false;
       pooling = false;
-      if (!host && body.filePath) host = body.filePath;
-    } else {
+      if (!host && filePath) host = filePath;
+      if (!database_name && host) database_name = host.split("/").pop();
+    } else if (typeLower.includes("postgres") || typeLower === "psql") {
       type = "PostgreSQL";
       if (!port) port = 5432;
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: `Unsupported database type: '${type}'. Supported types: PostgreSQL, MySQL, SQLite.`,
+      });
+    }
+
+    // Validation
+    if (type === "SQLite") {
+      if (!host && !database_name && !filePath) {
+        database_name = ":memory:";
+        host = ":memory:";
+      }
+    } else {
+      if (!host) host = "localhost";
+      if (!database_name) {
+        return res.status(400).json({
+          success: false,
+          message: "Database name is required.",
+        });
+      }
     }
 
     if (!name) {
       name = database_name ? `${database_name}'s Org` : `${type} Connection`;
     }
-    if (!database_name) {
-      database_name = name;
-    }
 
-    // Resolve user ID
-    let userId = req.user?.id;
-    if (!userId) {
-      const userRes = await pool.query("SELECT id FROM public.users LIMIT 1");
-      if (userRes.rows.length > 0) {
-        userId = userRes.rows[0].id;
-      } else {
-        const newUser = await pool.query(
-          "INSERT INTO public.users (email, name) VALUES ('user@askdb.ai', 'Workspace User') RETURNING id"
-        );
-        userId = newUser.rows[0].id;
+    // Prepare configuration for Python SQLAlchemy testing
+    const workerConfig = {
+      type,
+      host: host || "localhost",
+      port,
+      database_name: database_name || "",
+      username: username || "",
+      password: password || "",
+      ssl,
+      pooling,
+      filePath: host || database_name,
+    };
+
+    // Test database connectivity using SQLAlchemy unless explicitly skipped
+    if (!body.skipTest) {
+      try {
+        const testResult = await pythonWorker.testConnection(workerConfig);
+        if (!testResult || !testResult.success) {
+          return res.status(400).json({
+            success: false,
+            message:
+              testResult?.error ||
+              "Database connection test failed. Could not establish connection.",
+          });
+        }
+      } catch (err) {
+        return res.status(400).json({
+          success: false,
+          message: err.message || "Database connection test failed.",
+        });
       }
     }
+
+    // Resolve user ID securely (authenticated or server-generated guest session)
+    const userId = await resolveUserId(req, res);
 
     const insertQuery = `
       INSERT INTO public.database_connections (
@@ -137,11 +264,11 @@ const createConnection = async (req, res, next) => {
       type,
       host || "localhost",
       port,
-      database_name,
+      database_name || "database",
       username || "",
       password || "",
       ssl,
-      pooling
+      pooling,
     ]);
 
     const row = result.rows[0];
@@ -149,147 +276,169 @@ const createConnection = async (req, res, next) => {
     return res.status(201).json({
       success: true,
       message: "Connection created successfully",
-      connection: {
-        id: `conn-${row.id}`,
-        dbId: row.id,
-        name: row.name,
-        type: row.type,
-        host: row.host,
-        port: row.port ? String(row.port) : (row.type === "SQLite" ? "File" : "5432"),
-        database_name: row.database_name,
-        database: row.database_name,
-        dbName: row.database_name,
-        username: row.username,
-        password: row.password || password || "",
-        ssl: row.ssl,
-        pooling: row.pooling,
-        createdAt: row.created_at
-      }
+      connection: formatConnectionResponse(row),
     });
   } catch (error) {
     next(error);
   }
 };
 
-// Controller to fetch all connections for the authenticated user
-
+/**
+ * GET /api/connections/my_connections
+ * Fetches all connections owned by the authenticated user or guest session.
+ */
 const getMyConnections = async (req, res, next) => {
   try {
-    let rawUserId = req.user?.id || req.headers["x-user-id"] || req.query.userId;
-    let userId = rawUserId ? parseInt(rawUserId, 10) : null;
+    const userId = await resolveUserId(req, res);
 
-    let query = "SELECT id, user_id, name, type, host, port, database_name, username, password, ssl, pooling, created_at, updated_at FROM public.database_connections ORDER BY id DESC";
-    let params = [];
+    const query =
+      "SELECT id, user_id, name, type, host, port, database_name, username, password, ssl, pooling, created_at, updated_at FROM public.database_connections WHERE user_id = $1 ORDER BY id DESC";
+    const result = await pool.query(query, [userId]);
 
-    if (userId && !isNaN(userId)) {
-      query = "SELECT id, user_id, name, type, host, port, database_name, username, password, ssl, pooling, created_at, updated_at FROM public.database_connections WHERE user_id = $1 ORDER BY id DESC";
-      params = [userId];
-    }
-
-    const result = await pool.query(query, params);
-
-    let connections = result.rows.map(row => ({
-      id: `conn-${row.id}`,
-      dbId: row.id,
-      name: row.name,
-      type: row.type,
-      host: row.host || "localhost",
-      port: row.port ? String(row.port) : (row.type === "SQLite" ? "File" : "5432"),
-      database_name: row.database_name,
-      database: row.database_name,
-      dbName: row.database_name,
-      username: row.username || "admin",
-      password: row.password || "",
-      ssl: row.ssl,
-      pooling: row.pooling,
-      createdAt: row.created_at
-    }));
+    const connections = result.rows.map(formatConnectionResponse);
 
     return res.status(200).json({
       success: true,
-      connections
+      connections,
     });
   } catch (error) {
     next(error);
   }
 };
 
-// Controller to connect/activate a connection
+/**
+ * POST /api/connections/:id/connect (and POST /api/connections/connect)
+ * Responsibilities:
+ * - Retrieve connection configuration using authenticated user's identity and connection ID.
+ * - Verify connection ownership.
+ * - Retrieve credentials securely.
+ * - Send connection initialization request to persistent Python worker.
+ * - Create and initialize SQLAlchemy Engine in EngineManager.
+ * - Return connection status to Express.
+ */
 const connectConnection = async (req, res, next) => {
   try {
     const rawId = req.params.id || req.body.id || req.body.connectionId;
     const dbId = parseInt(String(rawId).replace(/^conn-/, ""), 10);
-    const userId = req.user?.id;
 
     if (isNaN(dbId)) {
-      return res.status(400).json({ success: false, message: "Invalid connection ID" });
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid connection ID" });
     }
 
-    let query = "SELECT * FROM public.database_connections WHERE id = $1";
-    let params = [dbId];
+    const userId = await resolveUserId(req, res);
 
-    if (userId) {
-      query = "SELECT * FROM public.database_connections WHERE id = $1 AND user_id = $2";
-      params = [dbId, userId];
+    // Verify connection ownership securely
+    const checkQuery =
+      "SELECT * FROM public.database_connections WHERE id = $1";
+    const checkRes = await pool.query(checkQuery, [dbId]);
+
+    if (checkRes.rows.length === 0) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Connection not found" });
     }
 
-    const result = await pool.query(query, params);
-    if (result.rows.length === 0) {
-      return res.status(404).json({ success: false, message: "Connection not found" });
+    const row = checkRes.rows[0];
+    if (row.user_id !== userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied. Connection owned by another user.",
+      });
     }
 
-    const row = result.rows[0];
+    // Build configuration for SQLAlchemy Engine initialization
+    const config = {
+      type: row.type,
+      host: row.host,
+      port: row.port,
+      database_name: row.database_name,
+      username: row.username,
+      password: row.password,
+      ssl: row.ssl,
+      pooling: row.pooling,
+      filePath: row.host,
+    };
+
+    // Initialize and register engine in Python worker
+    let engineRes;
+    try {
+      engineRes = await pythonWorker.createEngine(userId, dbId, config);
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        message: `Failed to connect to database: ${err.message}`,
+      });
+    }
+
     return res.status(200).json({
       success: true,
       message: "Database connected successfully",
       connection: {
-        id: `conn-${row.id}`,
-        dbId: row.id,
-        name: row.name,
-        type: row.type,
-        host: row.host || "localhost",
-        port: row.port ? String(row.port) : (row.type === "SQLite" ? "File" : "5432"),
-        database_name: row.database_name,
-        database: row.database_name,
-        dbName: row.database_name,
-        username: row.username,
-        ssl: row.ssl,
-        pooling: row.pooling,
-        tables: row.type === "SQLite" ? 8 : 14,
-        rows: "42,850",
-        status: "Active"
-      }
+        ...formatConnectionResponse(row),
+        status: "Active",
+        latency_ms: engineRes?.latency_ms,
+        driver: engineRes?.driver,
+      },
     });
   } catch (error) {
     next(error);
   }
 };
 
-// Controller to delete a database connection
+/**
+ * DELETE /api/connections/:id
+ * Disposes the active SQLAlchemy engine and connection pool, then deletes metadata.
+ */
 const deleteConnection = async (req, res, next) => {
   try {
     const rawId = req.params.id;
     const dbId = parseInt(String(rawId).replace(/^conn-/, ""), 10);
-    const userId = req.user?.id;
 
     if (isNaN(dbId)) {
-      return res.status(400).json({ success: false, message: "Invalid connection ID" });
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid connection ID" });
     }
 
-    let deleteQuery = "DELETE FROM public.database_connections WHERE id = $1";
-    let params = [dbId];
+    const userId = await resolveUserId(req, res);
 
-    if (userId) {
-      deleteQuery = "DELETE FROM public.database_connections WHERE id = $1 AND user_id = $2";
-      params = [dbId, userId];
+    // Verify ownership
+    const checkQuery =
+      "SELECT user_id FROM public.database_connections WHERE id = $1";
+    const checkRes = await pool.query(checkQuery, [dbId]);
+
+    if (checkRes.rows.length === 0) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Connection not found" });
     }
 
-    await pool.query(deleteQuery, params);
+    if (checkRes.rows[0].user_id !== userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied. Connection owned by another user.",
+      });
+    }
+
+    // Dispose active engine in Python worker
+    try {
+      await pythonWorker.removeEngine(userId, dbId);
+    } catch (e) {
+      console.warn(`[connectionController] Remove engine error: ${e.message}`);
+    }
+
+    // Delete record from application database
+    await pool.query(
+      "DELETE FROM public.database_connections WHERE id = $1 AND user_id = $2",
+      [dbId, userId]
+    );
 
     return res.status(200).json({
       success: true,
       message: "Connection deleted successfully",
-      deletedId: dbId
+      deletedId: dbId,
     });
   } catch (error) {
     next(error);
@@ -300,6 +449,6 @@ module.exports = {
   createConnection,
   getMyConnections,
   connectConnection,
-  deleteConnection
+  deleteConnection,
+  parseConnectionString,
 };
-

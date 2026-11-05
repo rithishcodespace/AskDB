@@ -2,8 +2,9 @@ const { test, describe, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const cookieParser = require("cookie-parser");
-const connectionRoutes = require("../src/routes/connectionRoutes");
-const { pool } = require("../src/configs/database");
+const connectionRoutes = require("../js/routes/connectionRoutes");
+const { pool } = require("../js/configs/database");
+const { pythonWorker } = require("../js/services/pythonWorker.service");
 
 describe("Database Connection API Tests", () => {
   let app;
@@ -11,6 +12,7 @@ describe("Database Connection API Tests", () => {
   let baseUrl;
 
   before(async () => {
+    pythonWorker.start();
     app = express();
     app.use(express.json());
     app.use(cookieParser());
@@ -29,6 +31,7 @@ describe("Database Connection API Tests", () => {
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
+    pythonWorker.stop();
     await pool.end();
   });
 
@@ -55,7 +58,8 @@ describe("Database Connection API Tests", () => {
         username: "store_admin",
         password: "SecretPassword123!",
         ssl: true,
-        pooling: true
+        pooling: true,
+        skipTest: true
       })
     });
 
@@ -82,7 +86,8 @@ describe("Database Connection API Tests", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: connName,
-        uri
+        uri,
+        skipTest: true
       })
     });
 
@@ -102,17 +107,16 @@ describe("Database Connection API Tests", () => {
   });
 
   test("4. POST /api/connections/:id/connect connects database & DELETE /api/connections/:id deletes it", async () => {
-    // First create a temporary connection
+    // First create a temporary connection using SQLite
     const connName = `Temporary DB ${Date.now()}`;
     const createRes = await fetch(`${baseUrl}/api/connections`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: connName,
-        type: "PostgreSQL",
-        database_name: "temp_db",
-        host: "localhost",
-        port: 5432
+        type: "SQLite",
+        database_name: ":memory:",
+        host: ":memory:"
       })
     });
     assert.equal(createRes.status, 201);

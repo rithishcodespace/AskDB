@@ -10,7 +10,8 @@ const chatRoutes = require("./routes/chatRoutes");
 const connectionRoutes = require("./routes/connectionRoutes");
 const historyRoutes = require("./routes/historyRoutes");
 const schemaRoutes = require("./routes/schemaRoutes");
-const {pool, connectDb} = require("../src/configs/database");
+const {pool, connectDb} = require("./configs/database");
+const { pythonWorker } = require("./services/pythonWorker.service");
 const PORT = process.env.PORT || 3000;
 
 app.use(cors({
@@ -77,11 +78,26 @@ app.use((error, req, res, next) => {
 
 connectDb()
     .then(() => {
-        app.listen(PORT, () => {
+        // Start persistent Python SQLAlchemy worker
+        pythonWorker.start();
+
+        const server = app.listen(PORT, () => {
             console.log(`server is running on http://${process.env.HOST}:${PORT}`);
-        })
+        });
+
+        const handleShutdown = () => {
+            console.log("Shutting down server...");
+            pythonWorker.stop();
+            server.close(() => {
+                pool.end().finally(() => process.exit(0));
+            });
+        };
+
+        process.on("SIGINT", handleShutdown);
+        process.on("SIGTERM", handleShutdown);
     })
     .catch((error) => {
         console.error("Database connection failed:", error.message);
+        pythonWorker.stop();
         process.exit(1);
     });

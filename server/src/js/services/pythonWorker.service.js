@@ -1,0 +1,304 @@
+const { spawn } = require("child_process");
+const readline = require("readline");
+const path = require("path");
+const fs = require("fs");
+
+class PythonWorkerService {
+  constructor() {
+    this.child = null;
+    this.readlineInterface = null;
+    this.pendingRequests = new Map();
+    this.seq = 0;
+    this.isShuttingDown = false;
+    this.restartAttempts = 0;
+    this.maxRestartAttempts = 5;
+
+    // Resolve Python interpreter path (server/.venv/bin/python)
+    const candidates = [
+      path.resolve(__dirname, "../../../.venv/bin/python"),
+      path.resolve(process.cwd(), ".venv/bin/python"),
+      path.resolve(process.cwd(), "server/.venv/bin/python"),
+      process.env.PYTHON_BIN,
+    ];
+
+    this.pythonPath = candidates.find((p) => p && fs.existsSync(p)) || "python3";
+
+    const scriptCandidates = [
+      path.resolve(__dirname, "../../python/main.py"),
+      path.resolve(__dirname, "../../python/database_engine/main.py"),
+      path.resolve(process.cwd(), "src/python/main.py"),
+      path.resolve(process.cwd(), "server/src/python/main.py"),
+    ];
+
+    this.scriptPath =
+      scriptCandidates.find((p) => fs.existsSync(p)) ||
+      path.resolve(__dirname, "../../python/main.py");
+
+    // Register exit handlers for graceful cleanup
+    this._bindShutdownSignals();
+  }
+
+  _bindShutdownSignals() {
+    const cleanup = () => {
+      this.stop();
+    };
+    process.once("exit", cleanup);
+    process.once("SIGINT", cleanup);
+    process.once("SIGTERM", cleanup);
+  }
+
+  /**
+   * Spawns and initializes the persistent Python worker process.
+   */
+  start() {
+    if (this.child && !this.child.killed) {
+      return this;
+    }
+
+    this.isShuttingDown = false;
+
+    // Verify paths
+    if (!fs.existsSync(this.scriptPath)) {
+      throw new Error(`Python worker script not found at: ${this.scriptPath}`);
+    }
+
+    const pythonDir = path.resolve(__dirname, "../../python");
+
+    this.child = spawn(this.pythonPath, [this.scriptPath], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        PYTHONUNBUFFERED: "1",
+        PYTHONPATH: pythonDir,
+      },
+    });
+
+    // Handle line-by-line JSON reading from stdout
+    this.readlineInterface = readline.createInterface({
+      input: this.child.stdout,
+      crlfDelay: Infinity,
+    });
+
+    this.readlineInterface.on("line", (line) => {
+      this._handleStdoutLine(line);
+    });
+
+    // Diagnostic logs from stderr
+    this.child.stderr.on("data", (chunk) => {
+      const msg = chunk.toString().trim();
+      if (msg) {
+        console.error(msg);
+      }
+    });
+
+    // Handle process crash / termination
+    this.child.on("error", (err) => {
+      console.error("[pythonWorker] Worker process error:", err);
+      this._rejectAllPending(new Error(`Python worker error: ${err.message}`));
+    });
+
+    this.child.on("exit", (code, signal) => {
+      console.warn(
+        `[pythonWorker] Worker exited with code ${code}, signal ${signal}`
+      );
+      this._rejectAllPending(
+        new Error(`Python worker terminated (code: ${code}, signal: ${signal})`)
+      );
+      this.child = null;
+
+      if (!this.isShuttingDown && this.restartAttempts < this.maxRestartAttempts) {
+        this.restartAttempts++;
+        const backoff = Math.min(1000 * this.restartAttempts, 5000);
+        console.log(
+          `[pythonWorker] Scheduling worker restart in ${backoff}ms (attempt ${this.restartAttempts})...`
+        );
+        setTimeout(() => {
+          if (!this.isShuttingDown) {
+            try {
+              this.start();
+            } catch (err) {
+              console.error("[pythonWorker] Failed to restart worker:", err);
+            }
+          }
+        }, backoff);
+      }
+    });
+
+    return this;
+  }
+
+  /**
+   * Handle incoming JSON line from Python worker stdout.
+   */
+  _handleStdoutLine(line) {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    let response;
+    try {
+      response = JSON.parse(trimmed);
+    } catch (err) {
+      console.error("[pythonWorker] Failed to parse JSON from worker:", trimmed);
+      return;
+    }
+
+    const { id, success, data, error } = response;
+    if (!id) return;
+
+    const pending = this.pendingRequests.get(id);
+    if (!pending) return;
+
+    clearTimeout(pending.timer);
+    this.pendingRequests.delete(id);
+
+    if (success) {
+      pending.resolve(data);
+    } else {
+      pending.reject(new Error(error || "Operation failed in Python worker"));
+    }
+  }
+
+  /**
+   * Reject all active pending requests.
+   */
+  _rejectAllPending(error) {
+    for (const [id, req] of this.pendingRequests.entries()) {
+      clearTimeout(req.timer);
+      req.reject(error);
+    }
+    this.pendingRequests.clear();
+  }
+
+  /**
+   * Send a JSON-line command to the worker and await correlated response.
+   */
+  async sendRequest(action, payload = {}, timeoutMs = 20000) {
+    if (!this.child || this.child.killed) {
+      this.start();
+    }
+
+    const id = `req_${Date.now()}_${++this.seq}_${Math.random()
+      .toString(36)
+      .substring(2, 7)}`;
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pendingRequests.has(id)) {
+          this.pendingRequests.delete(id);
+          reject(
+            new Error(
+              `Python worker request '${action}' timed out after ${timeoutMs}ms`
+            )
+          );
+        }
+      }, timeoutMs);
+
+      this.pendingRequests.set(id, { resolve, reject, timer });
+
+      try {
+        const message = JSON.stringify({ id, action, payload }) + "\n";
+        this.child.stdin.write(message, "utf8", (err) => {
+          if (err) {
+            clearTimeout(timer);
+            this.pendingRequests.delete(id);
+            reject(
+              new Error(
+                `Failed to write to Python worker stdin: ${err.message}`
+              )
+            );
+          }
+        });
+      } catch (err) {
+        clearTimeout(timer);
+        this.pendingRequests.delete(id);
+        reject(err);
+      }
+    });
+  }
+
+  /**
+   * Test database connectivity using a temporary SQLAlchemy engine.
+   */
+  async testConnection(config) {
+    return this.sendRequest("test_connection", { config });
+  }
+
+  /**
+   * Create, test, and register a persistent SQLAlchemy engine for a user and connection.
+   */
+  async createEngine(userId, connectionId, config) {
+    return this.sendRequest("create_engine", {
+      user_id: String(userId),
+      connection_id: String(connectionId),
+      config,
+    });
+  }
+
+  /**
+   * Get active connection status for (user_id, connection_id).
+   */
+  async getConnectionStatus(userId, connectionId) {
+    return this.sendRequest("get_connection_status", {
+      user_id: String(userId),
+      connection_id: String(connectionId),
+    });
+  }
+
+  /**
+   * Dispose and remove engine for (user_id, connection_id).
+   */
+  async removeEngine(userId, connectionId) {
+    return this.sendRequest("remove_engine", {
+      user_id: String(userId),
+      connection_id: String(connectionId),
+    });
+  }
+
+  /**
+   * Alias for removeEngine.
+   */
+  async disposeEngine(userId, connectionId) {
+    return this.removeEngine(userId, connectionId);
+  }
+
+  /**
+   * Ping worker to verify responsiveness.
+   */
+  async ping() {
+    return this.sendRequest("ping", {});
+  }
+
+  /**
+   * Checks whether the Python process is currently alive.
+   */
+  isAlive() {
+    return !!(this.child && !this.child.killed);
+  }
+
+  /**
+   * Cleanly stop worker.
+   */
+  stop() {
+    this.isShuttingDown = true;
+    if (this.readlineInterface) {
+      try {
+        this.readlineInterface.close();
+      } catch (e) {}
+    }
+    if (this.child && !this.child.killed) {
+      try {
+        this.child.stdin.end();
+        this.child.kill("SIGTERM");
+      } catch (e) {}
+    }
+    this._rejectAllPending(new Error("Python worker stopped"));
+  }
+}
+
+// Export singleton instance
+const pythonWorker = new PythonWorkerService();
+
+module.exports = {
+  PythonWorkerService,
+  pythonWorker,
+};

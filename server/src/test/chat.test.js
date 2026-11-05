@@ -1,7 +1,7 @@
 const { test, describe, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
-const chatRoutes = require("../src/routes/chatRoutes");
+const chatRoutes = require("../js/routes/chatRoutes");
 
 describe("Chat API Tests", () => {
   let app;

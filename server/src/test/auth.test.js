@@ -5,8 +5,8 @@ const cookieParser = require("cookie-parser");
 const jwt = require("jsonwebtoken");
 require("dotenv").config({ path: require("path").resolve(__dirname, "../.env") });
 
-const { pool } = require("../src/configs/database");
-const authRoutes = require("../src/routes/authRoutes");
+const { pool } = require("../js/configs/database");
+const authRoutes = require("../js/routes/authRoutes");
 
 describe("Google OAuth 2.0 Authorization Code Flow & JWT Cookie Authentication", () => {
   let app;

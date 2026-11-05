@@ -2,8 +2,8 @@ const { test, describe, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const cookieParser = require("cookie-parser");
-const historyRoutes = require("../src/routes/historyRoutes");
-const { pool } = require("../src/configs/database");
+const historyRoutes = require("../js/routes/historyRoutes");
+const { pool } = require("../js/configs/database");
 
 describe("Query History API Tests", () => {
   let app;
