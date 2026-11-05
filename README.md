@@ -60,56 +60,115 @@ flowchart TD
     EX --> LG
 
     subgraph AGENT["LangGraph Workflow"]
-        A["Analyze Question"]
-        B["Retrieve Context"]
-        C["Generate SQL"]
-        D["Validate SQL"]
-        E{"Valid SQL?"}
-        F["Execute Query"]
-        G{"Execution Successful?"}
-        H["Analyze Results"]
-        I["Generate Answer"]
-        J["Correct SQL / Retry"]
+        direction TD
 
-        A --> B
-        B --> C
-        C --> D
-        D --> E
-        E -->|"No"| J
-        J --> C
-        E -->|"Yes"| F
-        F --> G
-        G -->|"No"| J
-        G -->|"Yes"| H
-        H --> I
+        A["Analyze User Question"]
+        B["Understand Intent & Query Requirements"]
+        C["Retrieve Relevant Schema Context"]
+
+        D["ReAct Agent: Reason & Decide"]
+
+        subgraph REACT["ReAct Agent Loop"]
+            direction TD
+
+            E{"Select Next Action"}
+
+            F["Select & Invoke Tool"]
+            G["ToolNode: Execute Tool"]
+            H["Observe Tool Output"]
+            I["Update Agent State"]
+
+            J["Generate SQL Query"]
+            K["Request User Clarification"]
+
+            E -->|"Need more information"| F
+            F --> G
+            G --> H
+            H --> I
+            I --> D
+
+            E -->|"Sufficient Context"| J
+            E -->|"Ambiguous Question"| K
+        end
+
+        A --> B --> C --> D
+
+        L["SQL Validation & Security Checks"]
+        M{"Validation Passed?"}
+
+        N["Capture Validation Errors"]
+        O{"Retry Budget Available?"}
+        P["Self-Correction with Error Context"]
+
+        Q["Execute Read-only SQL"]
+        R{"Execution Successful?"}
+        S["Capture Database Error"]
+
+        T["Analyze Query Results"]
+        V["Generate Natural Language Answer"]
+        W["Generate Visualization Configuration"]
+
+        FAIL["Return Error Response"]
+
+        J --> L
+        L --> M
+
+        M -->|"No"| N
+        N --> O
+
+        O -->|"Yes"| P
+        P --> J
+        O -->|"No"| FAIL
+
+        M -->|"Yes"| Q
+        Q --> R
+
+        R -->|"No"| S
+        S --> O
+
+        R -->|"Yes"| T
+        T --> V
+        V --> W
+
+        K --> END_AGENT((Agent Response))
+        W --> END_AGENT
+        FAIL --> END_AGENT
     end
 
     LG --> A
 
-    subgraph KNOWLEDGE["RAG Module"]
+    subgraph KNOWLEDGE["RAG Module – Schema Retrieval"]
+        direction LR
+
         R1["Schema Documentation"]
         R2["Embeddings"]
-        R3["Vector Database"]
+        R3[("Vector Database")]
         R4["Semantic Retriever"]
+
         R1 --> R2 --> R3 --> R4
     end
 
-    B <-->|"Retrieve relevant context"| R4
+    C <-->|"Retrieve Relevant Context"| R4
 
-    subgraph TOOLS["MCP Module"]
+    subgraph TOOLS["MCP Module – Database Tool Integration"]
+        direction LR
+
         M1["MCP Client"]
         M2["MCP Server"]
         M3["Database Tools"]
+
         M1 <-->|"MCP Protocol"| M2
         M2 --> M3
     end
 
-    B -.->|"Live schema tools"| M1
-    F --> M1
+    F -.->|"Tool Invocation"| M1
+    M3 -.->|"Tool Observations"| H
+
+    Q -->|"Execute SQL via MCP"| M1
     M3 --> DB[("Connected Database")]
 
-    I --> EX
-    EX -->|"Answer + SQL + Results"| FE 
+    END_AGENT --> EX
+    EX -->|"Answer + SQL + Results + Visualization Config"| FE
 ```
 
 ### Architectural Highlights
