@@ -53,11 +53,29 @@ flowchart TD
     U["User: Natural Language Question"]
     FE["React Frontend"]
     EX["Express.js Backend"]
+    GR["Guardrails Layer"]
+
     LG["LangGraph Agent"]
 
     U --> FE
     FE -->|"POST /chat"| EX
-    EX --> LG
+    EX --> GR
+
+    subgraph GUARDRAILS["Guardrails – Input & Output Protection"]
+        direction TB
+
+        G1["Input Validation"]
+        G2["Prompt Injection Detection"]
+        G3["Topic & Intent Validation"]
+        G4["Sensitive Data / PII Detection"]
+        G5["Output Validation & Safety"]
+
+        GD{"Input Allowed?"}
+
+        G1 --> G2 --> G3 --> G4 --> GD
+        GD -->|"Allowed"| LG
+        GD -->|"Blocked"| GB["Reject / Safe Response"]
+    end
 
     subgraph AGENT["LangGraph Workflow"]
         direction TD
@@ -135,8 +153,6 @@ flowchart TD
         FAIL --> END_AGENT
     end
 
-    LG --> A
-
     subgraph KNOWLEDGE["RAG Module – Schema Retrieval"]
         direction LR
 
@@ -167,7 +183,11 @@ flowchart TD
     Q -->|"Execute SQL via MCP"| M1
     M3 --> DB[("Connected Database")]
 
-    END_AGENT --> EX
+    END_AGENT --> G5
+    G5 --> EX
+
+    GB --> EX
+
     EX -->|"Answer + SQL + Results + Visualization Config"| FE
 ```
 ### MCP Tools
@@ -205,6 +225,55 @@ flowchart TD
     SCHEMA --> DB
     QUERY --> DB
     CONN --> DB
+```
+
+### HYBRID RAG
+
+```mermaid
+
+flowchart TD
+    A["LangGraph ReAct Agent"]
+
+    subgraph RAG["AskDB Hybrid RAG System"]
+        direction TB
+
+        subgraph INGESTION["Schema Ingestion Pipeline"]
+            direction LR
+            T1["Database Schema Documentation"]
+            T2["Schema Preprocessing & Chunking"]
+            T3["Metadata Extraction"]
+            T4["Embedding Generation"]
+
+            T1 --> T2 --> T3 --> T4
+        end
+
+        subgraph RETRIEVAL["Hybrid Retrieval Engine"]
+            direction TB
+
+            T5["Semantic Search"]
+            T6["Keyword Search"]
+
+            T7[("Vector Database")]
+            T8[("BM25 / Inverted Index")]
+
+            T9["Reciprocal Rank Fusion (RRF)"]
+            T10["Cross-Encoder Reranker"]
+
+            T5 --> T7
+            T6 --> T8
+
+            T7 --> T9
+            T8 --> T9
+
+            T9 --> T10
+        end
+
+        T4 --> T7
+        T4 --> T8
+    end
+
+    T10 -->|"Relevant Schema Context"| A
+
 ```
 
 ### Architectural Highlights
