@@ -205,6 +205,11 @@ flowchart TD
             T3["get_foreign_keys"]
             T4["get_table_relationships"]
             T5["get_table_sample"]
+            T11["get_distinct_values"]
+        end
+
+        subgraph STATS["Statistics Tools"]
+            T12["get_table_stats"]
         end
 
         subgraph QUERY["Query Tools"]
@@ -223,6 +228,7 @@ flowchart TD
 
     A <-->|"MCP Protocol"| MCP
     SCHEMA --> DB
+    STATS --> DB
     QUERY --> DB
     CONN --> DB
 ```
