@@ -54,6 +54,7 @@ class AskDBHybridRetriever(BaseRetriever):
     config: RAGConfig = Field(default_factory=get_rag_config)
 
     connection_id: Optional[str] = None
+    database_id: Optional[str] = None
     user_id: Optional[str] = None
     top_k: int = 5
 
@@ -70,12 +71,15 @@ class AskDBHybridRetriever(BaseRetriever):
         # 1. Generate dense query vector via Cohere
         query_vector = self.embeddings.embed_query(query)
 
+        target_db = self.database_id or self.connection_id
+
         # 2. Perform Qdrant Native Hybrid Search (Dense + Server-side BM25 fused with Native RRF)
         fused_results = self.vector_store.hybrid_search_rrf(
             query_vector=query_vector,
             query_text=query,
             limit=max(self.config.dense_limit, self.config.sparse_limit),
             connection_id=self.connection_id,
+            database_id=target_db,
             user_id=self.user_id,
         )
 

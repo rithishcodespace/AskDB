@@ -269,6 +269,19 @@ class PythonWorkerService {
   }
 
   /**
+   * Run MCP-based schema extraction and RAG ingestion for a connected database.
+   */
+  async ingestSchema(userId, databaseId, options = {}) {
+    return this.sendRequest("ingest_schema", {
+      user_id: String(userId),
+      database_id: String(databaseId),
+      connection_id: String(databaseId),
+      schema_name: options.schemaName || null,
+      enrich: Boolean(options.enrich),
+    });
+  }
+
+  /**
    * Checks whether the Python process is currently alive.
    */
   isAlive() {

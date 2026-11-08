@@ -62,7 +62,7 @@ class QdrantVectorStore:
 
             # Ensure keyword indexes on tenant isolation fields required by Qdrant server for prefetch filtering
             if not self.config.use_in_memory_qdrant and self.config.qdrant_url:
-                for field in ("connection_id", "user_id"):
+                for field in ("connection_id", "database_id", "user_id"):
                     try:
                         self.client.create_payload_index(
                             collection_name=self.collection_name,
@@ -106,12 +106,19 @@ class QdrantVectorStore:
         point_ids: List[str] = []
 
         for doc, emb in zip(documents, embeddings):
-            raw_id = doc.metadata.get("doc_id") or f"{doc.metadata.get('table_name')}:{uuid.uuid4()}"
+            raw_id = doc.metadata.get("doc_id") or f"{doc.metadata.get('database_id') or doc.metadata.get('connection_id')}:{doc.metadata.get('table_name')}:{uuid.uuid4()}"
             point_id = self._to_uuid(raw_id)
             point_ids.append(point_id)
 
             payload: Dict[str, Any] = {
                 "page_content": doc.page_content,
+                "content": doc.page_content,
+                "user_id": str(doc.metadata.get("user_id") or ""),
+                "database_id": str(doc.metadata.get("database_id") or doc.metadata.get("connection_id") or ""),
+                "connection_id": str(doc.metadata.get("connection_id") or doc.metadata.get("database_id") or ""),
+                "table_name": str(doc.metadata.get("table_name") or ""),
+                "database_type": str(doc.metadata.get("database_type") or ""),
+                "document_type": str(doc.metadata.get("document_type") or doc.metadata.get("chunk_type") or "table_schema"),
                 **doc.metadata,
             }
 
@@ -137,6 +144,7 @@ class QdrantVectorStore:
         query_vector: List[float],
         limit: int = 15,
         connection_id: Optional[str] = None,
+        database_id: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> List[Tuple[Document, float]]:
         """Semantic Search (T5): Find top-K most semantically similar schema chunks.
@@ -145,17 +153,19 @@ class QdrantVectorStore:
             query_vector: 1024-dimensional query embedding vector from Cohere.
             limit: Maximum candidate chunks to retrieve.
             connection_id: Optional connection ID filter to prevent cross-tenant leakage.
+            database_id: Optional database ID filter.
             user_id: Optional user ID filter.
 
         Returns:
             List[Tuple[Document, float]]: Retrieved LangChain Documents with cosine similarity scores.
         """
         must_conditions: List[models.FieldCondition] = []
-        if connection_id:
+        target_db = database_id or connection_id
+        if target_db:
             must_conditions.append(
                 models.FieldCondition(
-                    key="connection_id",
-                    match=models.MatchValue(value=connection_id),
+                    key="database_id",
+                    match=models.MatchValue(value=target_db),
                 )
             )
         if user_id:
@@ -179,7 +189,7 @@ class QdrantVectorStore:
         documents_with_scores: List[Tuple[Document, float]] = []
         for point in results.points:
             payload = dict(point.payload or {})
-            page_content = payload.pop("page_content", "")
+            page_content = payload.pop("page_content", "") or payload.get("content", "")
             doc = Document(page_content=page_content, metadata=payload)
             score = float(point.score or 0.0)
             documents_with_scores.append((doc, score))
@@ -194,6 +204,7 @@ class QdrantVectorStore:
         dense_limit: Optional[int] = None,
         sparse_limit: Optional[int] = None,
         connection_id: Optional[str] = None,
+        database_id: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> List[Tuple[Document, float]]:
         """Qdrant Native Hybrid Search: Fuses dense semantic vector search and native BM25 search using Qdrant server-side RRF.
@@ -205,17 +216,19 @@ class QdrantVectorStore:
             dense_limit: Candidate ceiling for dense vector prefetch.
             sparse_limit: Candidate ceiling for BM25 text prefetch.
             connection_id: Optional connection ID filter to prevent cross-tenant leakage.
+            database_id: Optional database ID filter.
             user_id: Optional user ID filter.
 
         Returns:
             List[Tuple[Document, float]]: Retrieved LangChain Documents ordered by Qdrant native RRF score.
         """
         must_conditions: List[models.FieldCondition] = []
-        if connection_id:
+        target_db = database_id or connection_id
+        if target_db:
             must_conditions.append(
                 models.FieldCondition(
-                    key="connection_id",
-                    match=models.MatchValue(value=connection_id),
+                    key="database_id",
+                    match=models.MatchValue(value=target_db),
                 )
             )
         if user_id:
@@ -255,25 +268,35 @@ class QdrantVectorStore:
         documents_with_scores: List[Tuple[Document, float]] = []
         for point in results.points:
             payload = dict(point.payload or {})
-            page_content = payload.pop("page_content", "")
+            page_content = payload.pop("page_content", "") or payload.get("content", "")
             doc = Document(page_content=page_content, metadata=payload)
             score = float(point.score or 0.0)
             documents_with_scores.append((doc, score))
 
         return documents_with_scores
 
-    def delete_by_connection(self, connection_id: str) -> None:
-        """Purge all indexed schema chunks belonging to a database connection."""
+    def delete_by_database(self, database_id: str, user_id: Optional[str] = None) -> None:
+        """Purge all indexed schema chunks belonging to a database and user for idempotent re-indexing."""
+        must: List[models.FieldCondition] = [
+            models.FieldCondition(
+                key="database_id",
+                match=models.MatchValue(value=database_id),
+            )
+        ]
+        if user_id:
+            must.append(
+                models.FieldCondition(
+                    key="user_id",
+                    match=models.MatchValue(value=user_id),
+                )
+            )
         self.client.delete(
             collection_name=self.collection_name,
-            points_selector=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="connection_id",
-                        match=models.MatchValue(value=connection_id),
-                    )
-                ]
-            ),
+            points_selector=models.Filter(must=must),
             wait=True,
         )
+
+    def delete_by_connection(self, connection_id: str) -> None:
+        """Purge all indexed schema chunks belonging to a database connection."""
+        self.delete_by_database(database_id=connection_id)
 

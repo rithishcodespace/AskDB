@@ -370,6 +370,14 @@ const connectConnection = async (req, res, next) => {
       });
     }
 
+    // Automated MCP-based schema extraction and RAG ingestion
+    let ragResult = null;
+    try {
+      ragResult = await pythonWorker.ingestSchema(userId, dbId);
+    } catch (ragErr) {
+      console.warn(`[connectionController] Schema RAG ingestion notice: ${ragErr.message}`);
+    }
+
     return res.status(200).json({
       success: true,
       message: "Database connected successfully",
@@ -379,6 +387,7 @@ const connectConnection = async (req, res, next) => {
         latency_ms: engineRes?.latency_ms,
         driver: engineRes?.driver,
       },
+      rag_ingestion: ragResult?.data || ragResult,
     });
   } catch (error) {
     next(error);

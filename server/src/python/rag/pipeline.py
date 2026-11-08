@@ -124,6 +124,30 @@ class AskDBRAGPipeline:
         )
         return self.ingest_documents(chunks)
 
+    def ingest_database_schema(
+        self,
+        user_id: str,
+        database_id: str,
+        schema_name: Optional[str] = None,
+        enrich: bool = False,
+    ) -> Dict[str, Any]:
+        """Automated MCP-based schema extraction and RAG indexing workflow.
+
+        Invokes MCP tools (test_connection, get_database_info, list_tables,
+        get_table_schema, get_foreign_keys, get_table_relationships), builds
+        structured documents, generates Cohere dense vectors, and stores into Qdrant.
+        """
+        from .schema_ingestion import ingest_database_schema as _ingest_db_schema
+        return _ingest_db_schema(
+            user_id=user_id,
+            database_id=database_id,
+            schema_name=schema_name,
+            enrich=enrich,
+            config=self.config,
+            vector_store=self.vector_store,
+            embeddings=self.embeddings,
+        )
+
     # ------------------------------------------------------------------
     # HYBRID RETRIEVAL ENGINE (Dense + Qdrant Native BM25 -> Qdrant Native RRF -> Cohere Rerank)
     # ------------------------------------------------------------------
@@ -132,6 +156,7 @@ class AskDBRAGPipeline:
         self,
         query: str,
         connection_id: Optional[str] = None,
+        database_id: Optional[str] = None,
         user_id: Optional[str] = None,
         top_k: Optional[int] = None,
         top_n: Optional[int] = None,
@@ -147,6 +172,7 @@ class AskDBRAGPipeline:
         Args:
             query: Natural language question (e.g. "Find employee salaries by department").
             connection_id: Optional tenant connection ID filter.
+            database_id: Optional database ID filter (alias for connection_id).
             user_id: Optional user ID filter.
             top_k: Number of schema chunks to retrieve (defaults to config rerank_top_n).
             top_n: Alias for top_k.
@@ -155,6 +181,7 @@ class AskDBRAGPipeline:
             Dict[str, Any]: Containing ranked Documents, formatted markdown context, and match metrics.
         """
         k_val = top_k or top_n or self.config.rerank_top_n
+        db_id = database_id or connection_id
 
         # 1. Generate dense query vector via Cohere
         query_vector = self.embeddings.embed_query(query)
@@ -167,6 +194,7 @@ class AskDBRAGPipeline:
             dense_limit=self.config.dense_limit,
             sparse_limit=self.config.sparse_limit,
             connection_id=connection_id,
+            database_id=db_id,
             user_id=user_id,
         )
 
@@ -204,16 +232,19 @@ class AskDBRAGPipeline:
     def get_langchain_retriever(
         self,
         connection_id: Optional[str] = None,
+        database_id: Optional[str] = None,
         user_id: Optional[str] = None,
         top_k: int = 5,
     ) -> AskDBHybridRetriever:
         """Create a LangChain-compatible retriever instance for LangGraph agent integration."""
+        target_db = database_id or connection_id
         return AskDBHybridRetriever(
             vector_store=self.vector_store,
             embeddings=self.embeddings,
             reranker=self.reranker,
             config=self.config,
             connection_id=connection_id,
+            database_id=target_db,
             user_id=user_id,
             top_k=top_k,
         )

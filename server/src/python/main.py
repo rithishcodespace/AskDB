@@ -161,6 +161,36 @@ def handle_request(raw_line: str) -> None:
             })
             return
 
+        # 6. AUTOMATED MCP-BASED SCHEMA EXTRACTION & RAG INGESTION
+        if action in ("ingest_schema", "sync_schema"):
+            user_id = payload.get("user_id")
+            database_id = payload.get("database_id") or payload.get("connection_id")
+            schema_name = payload.get("schema_name")
+            enrich = bool(payload.get("enrich", False))
+
+            if user_id is None or database_id is None:
+                send_response({
+                    "id": req_id,
+                    "success": False,
+                    "error": "Both 'user_id' and 'database_id' are required for schema ingestion",
+                })
+                return
+
+            from rag.schema_ingestion import ingest_database_schema
+            result = ingest_database_schema(
+                user_id=str(user_id),
+                database_id=str(database_id),
+                schema_name=schema_name,
+                enrich=enrich,
+            )
+            send_response({
+                "id": req_id,
+                "success": result.get("success", False),
+                "data": result,
+                "error": result.get("error"),
+            })
+            return
+
         # UNRECOGNIZED ACTION
         send_response({
             "id": req_id,

@@ -2,13 +2,36 @@
 
 Exposes the FastMCP server, LangChain client integration, and 12 database tools
 across Connection, Schema, Statistics, and Query domains for LangGraph agents.
+Safely integrates with the official Python 'mcp' SDK so both coexist seamlessly.
 """
 
-from pkgutil import extend_path
-__path__ = extend_path(__path__, __name__)
+import os
+import sys
+import pkgutil
+from typing import Any
 
-from .server import mcp, run_server
-from .client import create_mcp_client, get_mcp_tools, bind_user_context
+# Ensure official site-packages mcp symbols (LoggingLevel, ServerSession, etc.)
+# are preserved so FastMCP and standard MCP clients work without circular conflict.
+_current_dir = os.path.dirname(os.path.abspath(__file__))
+_parent_dir = os.path.dirname(_current_dir)
+
+_removed = False
+if _parent_dir in sys.path:
+    sys.path.remove(_parent_dir)
+    _removed = True
+
+try:
+    import mcp as _official_mcp
+    if _current_dir not in _official_mcp.__path__:
+        _official_mcp.__path__.append(_current_dir)
+    __path__ = _official_mcp.__path__
+except Exception:
+    __path__ = pkgutil.extend_path(__path__, __name__)
+finally:
+    if _removed and _parent_dir not in sys.path:
+        sys.path.insert(1, _parent_dir)
+
+# Expose AskDB MCP database tools
 from .tools.connection import get_database_info, test_connection
 from .tools.query import execute_readonly_query, explain_query, validate_sql
 from .tools.schema import (
@@ -20,6 +43,25 @@ from .tools.schema import (
     list_tables,
 )
 from .tools.statistics import get_table_stats
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy-load server and client to avoid eager circular dependencies."""
+    if name in ("mcp", "run_server"):
+        from .server import mcp, run_server
+        return locals()[name]
+    if name in ("create_mcp_client", "get_mcp_tools", "bind_user_context"):
+        from .client import create_mcp_client, get_mcp_tools, bind_user_context
+        return locals()[name]
+    # Check if attribute exists on official mcp module
+    try:
+        import mcp as _off
+        if hasattr(_off, name):
+            return getattr(_off, name)
+    except Exception:
+        pass
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 __all__ = [
     "mcp",
@@ -41,4 +83,3 @@ __all__ = [
     "explain_query",
     "execute_readonly_query",
 ]
-

@@ -31,6 +31,10 @@ class SchemaChunker:
         sample_rows: Optional[List[Dict[str, Any]]] = None,
         connection_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        database_id: Optional[str] = None,
+        database_type: Optional[str] = None,
+        database_name: Optional[str] = None,
+        relationships: Optional[List[Dict[str, Any]]] = None,
     ) -> Document:
         """Create a semantically dense, markdown-formatted Document chunk for a single table.
 
@@ -44,6 +48,10 @@ class SchemaChunker:
             sample_rows: Optional sample records to demonstrate value distributions.
             connection_id: Optional tenant connection ID for multi-tenant isolation.
             user_id: Optional owner user ID.
+            database_id: Optional database identifier.
+            database_type: Optional database type (e.g., 'postgresql', 'mysql', 'sqlite').
+            database_name: Optional database catalog name.
+            relationships: Optional list of relationship links involving this table.
 
         Returns:
             Document: LangChain Document with formatted markdown and search metadata.
@@ -58,6 +66,10 @@ class SchemaChunker:
             f"# Table Schema: {full_table_ref}",
             f"- Table Name: `{table_name}`",
         ]
+        if database_name:
+            lines.append(f"- Database Name: `{database_name}`")
+        if database_type:
+            lines.append(f"- Database Type: `{database_type}`")
         if schema_name:
             lines.append(f"- Schema: `{schema_name}`")
         if description:
@@ -88,7 +100,7 @@ class SchemaChunker:
 
         # Foreign Key Constraints & Relationships
         if fks:
-            lines.append("\n## Foreign Key Relationships:")
+            lines.append("\n## Foreign Key Constraints:")
             for fk in fks:
                 constrained = fk.get("constrained_columns") or fk.get("from_columns") or []
                 referred_tbl = fk.get("referred_table") or fk.get("target_table") or ""
@@ -97,7 +109,16 @@ class SchemaChunker:
                 r_str = ", ".join(f"`{c}`" for c in referred_cols)
                 lines.append(f"- Foreign Key ({c_str}) REFERENCES `{referred_tbl}` ({r_str})")
         else:
-            lines.append("\n## Foreign Key Relationships:\n- None")
+            lines.append("\n## Foreign Key Constraints:\n- None")
+
+        # Table Relationships with other tables
+        if relationships:
+            lines.append("\n## Relationships with Other Tables:")
+            for rel in relationships:
+                cardinality = rel.get("type", "relation")
+                target = rel.get("target_table") or rel.get("other_table") or rel.get("referred_table") or ""
+                join_cond = rel.get("join_condition") or ""
+                lines.append(f"- [{cardinality}] `{table_name}` <-> `{target}` ON {join_cond}")
 
         # Concrete sample values for categorical columns / date formatting
         if sample_rows:
@@ -108,18 +129,25 @@ class SchemaChunker:
 
         page_content = "\n".join(lines)
 
-        # Metadata extraction (T3)
-        doc_id = f"{connection_id or 'default'}:{schema_name or 'public'}:{table_name}"
+        # Metadata extraction (T3 & Section 6)
+        db_id = database_id or connection_id or ""
+        conn_id = connection_id or database_id or ""
+        doc_id = f"{db_id or 'default'}:{schema_name or 'public'}:{table_name}"
         metadata: Dict[str, Any] = {
             "doc_id": doc_id,
-            "chunk_type": "table_schema",
+            "user_id": user_id or "",
+            "database_id": db_id,
+            "connection_id": conn_id,
             "table_name": table_name,
+            "database_type": (database_type or "").lower(),
+            "database_name": database_name or "",
             "schema_name": schema_name or "public",
+            "content": page_content,
+            "document_type": "table_schema",
+            "chunk_type": "table_schema",
             "columns": column_names,
             "primary_keys": list(pks),
             "foreign_keys_count": len(fks),
-            "connection_id": connection_id or "",
-            "user_id": user_id or "",
         }
 
         return Document(page_content=page_content, metadata=metadata)
@@ -182,6 +210,10 @@ class SchemaChunker:
         relationships_data: Optional[List[Dict[str, Any]]] = None,
         connection_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        database_id: Optional[str] = None,
+        database_type: Optional[str] = None,
+        database_name: Optional[str] = None,
+        include_separate_relationship_chunks: bool = False,
     ) -> List[Document]:
         """Process structured inspection output for an entire database into LangChain Documents.
 
@@ -190,16 +222,34 @@ class SchemaChunker:
             relationships_data: Optional list of relationship join paths.
             connection_id: Tenant connection ID.
             user_id: Authenticated user ID.
+            database_id: Optional database identifier.
+            database_type: Optional database type (e.g. 'postgresql', 'mysql', 'sqlite').
+            database_name: Optional database catalog name.
+            include_separate_relationship_chunks: If True, also emits standalone relationship chunks.
 
         Returns:
-            List[Document]: Ready-to-embed schema chunks.
+            List[Document]: Ready-to-embed schema chunks (one per table, containing relevant relationships).
         """
         documents: List[Document] = []
+        db_id = database_id or connection_id
 
-        # 1. Chunk each table schema
+        # Index relationships by table for single-document-per-table embedding
+        rels_by_table: Dict[str, List[Dict[str, Any]]] = {}
+        for rel in relationships_data or []:
+            source = str(rel.get("source_table") or rel.get("from_table") or "")
+            target = str(rel.get("target_table") or rel.get("to_table") or "")
+            if source:
+                rels_by_table.setdefault(source, []).append(rel)
+            if target and target != source:
+                rels_by_table.setdefault(target, []).append(rel)
+
+        # 1. Chunk each table schema (incorporating its relevant relationships)
         for tbl in tables_data:
+            tbl_name = str(tbl.get("table_name") or tbl.get("name") or "unknown")
+            tbl_rels = tbl.get("relationships") or rels_by_table.get(tbl_name, [])
+
             doc = self.chunk_table(
-                table_name=tbl.get("table_name") or tbl.get("name") or "unknown",
+                table_name=tbl_name,
                 columns=tbl.get("columns") or [],
                 primary_keys=tbl.get("primary_keys") or tbl.get("pks"),
                 foreign_keys=tbl.get("foreign_keys") or tbl.get("fks"),
@@ -208,29 +258,34 @@ class SchemaChunker:
                 sample_rows=tbl.get("sample_rows"),
                 connection_id=connection_id,
                 user_id=user_id,
+                database_id=db_id,
+                database_type=database_type or tbl.get("database_type"),
+                database_name=database_name or tbl.get("database_name"),
+                relationships=tbl_rels,
             )
             documents.append(doc)
 
-        # 2. Chunk explicit table relationships
-        for rel in relationships_data or []:
-            source = rel.get("source_table") or rel.get("from_table") or ""
-            target = rel.get("target_table") or rel.get("to_table") or ""
-            from_cols = rel.get("from_columns") or []
-            to_cols = rel.get("to_columns") or []
-            join_cond = rel.get("join_condition") or f"{source}.{from_cols[0]} = {target}.{to_cols[0]}"
-            if source and target:
-                rel_doc = self.chunk_relationship(
-                    source_table=source,
-                    target_table=target,
-                    from_columns=from_cols,
-                    to_columns=to_cols,
-                    join_condition=join_cond,
-                    relationship_type=rel.get("type", "many_to_one"),
-                    schema_name=rel.get("schema_name"),
-                    connection_id=connection_id,
-                    user_id=user_id,
-                )
-                documents.append(rel_doc)
+        # 2. Optionally emit separate standalone relationship chunks if requested
+        if include_separate_relationship_chunks:
+            for rel in relationships_data or []:
+                source = rel.get("source_table") or rel.get("from_table") or ""
+                target = rel.get("target_table") or rel.get("to_table") or ""
+                from_cols = rel.get("from_columns") or []
+                to_cols = rel.get("to_columns") or []
+                join_cond = rel.get("join_condition") or f"{source}.{from_cols[0]} = {target}.{to_cols[0]}"
+                if source and target:
+                    rel_doc = self.chunk_relationship(
+                        source_table=source,
+                        target_table=target,
+                        from_columns=from_cols,
+                        to_columns=to_cols,
+                        join_condition=join_cond,
+                        relationship_type=rel.get("type", "many_to_one"),
+                        schema_name=rel.get("schema_name"),
+                        connection_id=connection_id,
+                        user_id=user_id,
+                    )
+                    documents.append(rel_doc)
 
         return documents
 
