@@ -1,8 +1,8 @@
 """AskDB Hybrid RAG System: Complete Pipeline Orchestrator.
 
 Integrates the Schema Ingestion Pipeline (Chunking, Metadata, Cohere Embedding,
-Qdrant Vector Store, BM25 Index) and Hybrid Retrieval Engine (Semantic Search,
-Keyword Search, Reciprocal Rank Fusion, Cohere Cross-Encoder Reranker).
+Qdrant Vector Store with server-side BM25) and Hybrid Retrieval Engine (Dense Vectors,
+Native Qdrant BM25, Qdrant Native Reciprocal Rank Fusion, Cohere Cross-Encoder Reranker).
 """
 
 from typing import Any, Dict, List, Optional
@@ -10,9 +10,8 @@ from langchain_core.documents import Document
 
 from .config import RAGConfig, get_rag_config
 from .embeddings import CohereEmbeddings
-from .keyword_store import BM25KeywordStore
 from .reranker import CohereReranker
-from .retriever import AskDBHybridRetriever, format_schema_context, reciprocal_rank_fusion
+from .retriever import AskDBHybridRetriever, format_schema_context
 from .schema_chunker import SchemaChunker
 from .vector_store import QdrantVectorStore
 
@@ -41,15 +40,14 @@ class AskDBRAGPipeline:
         self.chunker = SchemaChunker()
         self.embeddings = CohereEmbeddings(config=self.config)
         self.vector_store = QdrantVectorStore(config=self.config)
-        self.keyword_store = BM25KeywordStore()
         self.reranker = CohereReranker(config=self.config)
 
     # ------------------------------------------------------------------
-    # INGESTION PIPELINE (T1 -> T2 -> T3 -> T4 -> T7 & T8)
+    # INGESTION PIPELINE (T1 -> T2 -> T3 -> T4 -> Qdrant Native Indexing)
     # ------------------------------------------------------------------
 
     def ingest_documents(self, documents: List[Document]) -> Dict[str, Any]:
-        """Ingest pre-chunked LangChain Documents into both Qdrant and BM25 stores.
+        """Ingest pre-chunked LangChain Documents into Qdrant (dense vectors + native BM25 index).
 
         Args:
             documents: List of LangChain Document instances.
@@ -60,21 +58,18 @@ class AskDBRAGPipeline:
         if not documents:
             return {"success": True, "count": 0, "message": "No documents to ingest."}
 
-        # 1. T4: Generate dense embeddings using Cohere (search_document)
+        # 1. Generate dense embeddings using Cohere (search_document)
         texts = [doc.page_content for doc in documents]
         embeddings = self.embeddings.embed_documents(texts)
 
-        # 2. T7: Store in Qdrant Vector Database
+        # 2. Store in Qdrant Vector Database (automatically updates payload text index for server-side BM25)
         point_ids = self.vector_store.upsert_documents(documents, embeddings)
-
-        # 3. T8: Store in BM25 Inverted Index
-        self.keyword_store.add_documents(documents)
 
         return {
             "success": True,
             "count": len(documents),
             "point_ids": point_ids,
-            "message": f"Successfully ingested {len(documents)} schema chunks.",
+            "message": f"Successfully ingested {len(documents)} schema chunks into Qdrant.",
         }
 
     def ingest_schema(
@@ -87,9 +82,9 @@ class AskDBRAGPipeline:
         """Schema Ingestion: Preprocess schema metadata, chunk, extract metadata, and index.
 
         Flow:
-            T1 (Schema Docs) -> T2 (Preprocessing & Chunking) ->
-            T3 (Metadata Extraction) -> T4 (Cohere Embeddings) ->
-            T7 (Qdrant Vector DB) & T8 (BM25 Inverted Index)
+            Schema Docs -> Preprocessing & Chunking ->
+            Metadata Extraction -> Cohere Embeddings ->
+            Qdrant Vector DB (Dense Vectors + Native BM25 Text Index)
 
         Args:
             tables_data: List of table dictionaries from database inspection.
@@ -100,7 +95,6 @@ class AskDBRAGPipeline:
         Returns:
             Dict[str, Any]: Ingestion execution details.
         """
-        # T2 & T3: Preprocessing, Chunking, and Metadata Extraction
         chunks = self.chunker.chunk_database_schema(
             tables_data=tables_data,
             relationships_data=relationships_data,
@@ -121,7 +115,7 @@ class AskDBRAGPipeline:
         connection_id: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Ingest raw SQL DDL statements (e.g. schema.sql) into the hybrid store."""
+        """Ingest raw SQL DDL statements (e.g. schema.sql) into Qdrant."""
         raw_ddl = ddl_sql or ddl or ""
         chunks = self.chunker.chunk_ddl_text(
             ddl_sql=raw_ddl,
@@ -131,7 +125,7 @@ class AskDBRAGPipeline:
         return self.ingest_documents(chunks)
 
     # ------------------------------------------------------------------
-    # HYBRID RETRIEVAL ENGINE (T5 & T6 -> T7 & T8 -> T9 -> T10 -> Context)
+    # HYBRID RETRIEVAL ENGINE (Dense + Qdrant Native BM25 -> Qdrant Native RRF -> Cohere Rerank)
     # ------------------------------------------------------------------
 
     def retrieve(
@@ -142,13 +136,13 @@ class AskDBRAGPipeline:
         top_k: Optional[int] = None,
         top_n: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Hybrid Retrieval: Dense Vector Search + BM25 Keyword Search -> RRF -> Cohere Rerank.
+        """Hybrid Retrieval: Dense Vector Search + Qdrant Native BM25 -> Qdrant Native RRF -> Cohere Rerank.
 
         Flow:
-            T5 (Semantic Search on Qdrant) + T6 (Keyword Search on BM25) ->
-            T9 (Reciprocal Rank Fusion) ->
-            T10 (Cohere Cross-Encoder Reranker) ->
-            Relevant Schema Context string for LangGraph ReAct Agent.
+            1. Dense vector embedding via Cohere (search_query).
+            2. Qdrant Native Hybrid Search: Prefetches Dense + Native BM25 and merges with Qdrant Native RRF.
+            3. Cohere Cross-Encoder Reranker scores top candidates.
+            4. Relevant Schema Context formatted for LangGraph ReAct Agent.
 
         Args:
             query: Natural language question (e.g. "Find employee salaries by department").
@@ -162,41 +156,31 @@ class AskDBRAGPipeline:
         """
         k_val = top_k or top_n or self.config.rerank_top_n
 
-        # 1. T5: Semantic Vector Search
+        # 1. Generate dense query vector via Cohere
         query_vector = self.embeddings.embed_query(query)
-        dense_results = self.vector_store.search(
+
+        # 2. Qdrant Native Hybrid Search: Dense + Native BM25 fused with server-side RRF
+        candidate_results = self.vector_store.hybrid_search_rrf(
             query_vector=query_vector,
-            limit=self.config.dense_limit,
+            query_text=query,
+            limit=max(self.config.dense_limit, self.config.sparse_limit),
+            dense_limit=self.config.dense_limit,
+            sparse_limit=self.config.sparse_limit,
             connection_id=connection_id,
             user_id=user_id,
         )
 
-        # 2. T6: Lexical BM25 Search
-        sparse_results = self.keyword_store.search(
-            query=query,
-            limit=self.config.sparse_limit,
-            connection_id=connection_id,
-            user_id=user_id,
-        )
-
-        # 3. T9: Reciprocal Rank Fusion (RRF)
-        fused_candidates = reciprocal_rank_fusion(
-            dense_results=dense_results,
-            sparse_results=sparse_results,
-            k=self.config.rrf_k,
-            top_candidates=max(self.config.dense_limit, self.config.sparse_limit),
-        )
-
-        if not fused_candidates:
+        if not candidate_results:
             return {
                 "query": query,
                 "documents": [],
                 "schema_context": "No relevant schema found for this database.",
-                "dense_count": 0,
-                "sparse_count": 0,
+                "candidates_fused": 0,
             }
 
-        # 4. T10: Cohere Cross-Encoder Reranking
+        fused_candidates = [doc for doc, _ in candidate_results]
+
+        # 3. Cohere Cross-Encoder Reranking
         reranked_results = self.reranker.rerank(
             query=query,
             documents=fused_candidates,
@@ -206,7 +190,7 @@ class AskDBRAGPipeline:
         final_documents = [doc for doc, _ in reranked_results]
         scores = [score for _, score in reranked_results]
 
-        # 5. Output: Formatted Schema Context for LangGraph ReAct Agent
+        # 4. Output: Formatted Schema Context for LangGraph ReAct Agent
         schema_context = format_schema_context(final_documents)
 
         return {
@@ -214,9 +198,7 @@ class AskDBRAGPipeline:
             "documents": final_documents,
             "scores": scores,
             "schema_context": schema_context,
-            "dense_count": len(dense_results),
-            "sparse_count": len(sparse_results),
-            "candidates_fused": len(fused_candidates),
+            "candidates_fused": len(candidate_results),
         }
 
     def get_langchain_retriever(
@@ -228,7 +210,6 @@ class AskDBRAGPipeline:
         """Create a LangChain-compatible retriever instance for LangGraph agent integration."""
         return AskDBHybridRetriever(
             vector_store=self.vector_store,
-            keyword_store=self.keyword_store,
             embeddings=self.embeddings,
             reranker=self.reranker,
             config=self.config,

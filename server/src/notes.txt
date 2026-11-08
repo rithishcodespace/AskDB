@@ -1,0 +1,57 @@
+                                 ASKDB LIFECYCLE
+═══════════════════════════════════════════════════════════════════════════════════
+ 1. AT CONNECTION TIME (Schema Ingestion):
+    
+    Connected DB ──> [ MCP Schema Tools ] ──────────> [ AskDB RAG Pipeline ]
+                     • list_tables                      • Chunks schema
+                     • get_table_schema                 • Cohere embed-v3
+                     • get_foreign_keys                 • Stores in Qdrant & BM25
+                     • get_table_relationships
+───────────────────────────────────────────────────────────────────────────────────
+ 2. AT QUERY TIME (User Asking a Question in Chat):
+    
+    User Query: "What is the average salary in Engineering?"
+         │
+         ▼
+    [ RAG Hybrid Retriever ]  <── Searches Qdrant + BM25 + Cohere Rerank
+         │ (Retrieves only relevant tables: `employees`, `departments`)
+         ▼
+    [ LangGraph ReAct Agent ]
+         │ (Writes SQL, but needs to test & execute)
+         ▼
+    [ MCP Query & Data Tools ]
+         • get_distinct_values / get_table_sample  (checks sample values)
+         • validate_sql                            (checks safety / read-only)
+         • execute_readonly_query                  (runs on database)
+         │
+         ▼
+    Final Answer to User with Data Table
+═══════════════════════════════════════════════════════════════════════════════════
+
+
+                                 RAG PIPELINE
+═══════════════════════════════════════════════════════════════════════════════════
+[ User Connects Database via SQLAlchemy]
+           │
+           ▼
+1. MCP Schema Extraction
+   • Tools extracts: table names, columns, data types, primary keys, foreign keys
+           │
+           ▼
+2. SchemaChunker (T2 & T3)
+   • Converts raw schema dicts into structured LangChain Documents
+   • Adds metadata: connection_id, user_id, table_name, chunk_type
+           │
+     ┌─────┴─────────────────────────────────┐
+     ▼                                       ▼
+3. Cohere Embeddings (T4)            4. BM25 Tokenization (T8)
+   • Calls Cohere embed API             • Splits identifiers (snake_case, dots)
+     (model: embed-english-v3.0)        • e.g. "customer_id" -> ['customer', 'id']
+     (input_type: "search_document")    • Builds word-frequency inverted index
+   • Generates 1024-dim dense vectors
+     │                                       │
+     ▼                                       ▼
+5. Qdrant Vector DB (T7)             6. BM25 Keyword Store (T8)
+   • Upserts vectors + payloads         • Inverted index ready for lexical
+   • Point ID: UUID5(connection_id:tbl)   matching
+   • Ready for Cosine Similarity

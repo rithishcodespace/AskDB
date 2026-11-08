@@ -32,7 +32,7 @@ class QdrantVectorStore:
         self._ensure_collection()
 
     def _ensure_collection(self) -> None:
-        """Create Qdrant collection with Cosine similarity if it does not already exist."""
+        """Create Qdrant collection and ensure full-text index with BM25 scoring."""
         try:
             collections = self.client.get_collections().collections
             exists = any(c.name == self.collection_name for c in collections)
@@ -44,6 +44,33 @@ class QdrantVectorStore:
                         distance=models.Distance.COSINE,
                     ),
                 )
+            # Ensure full-text index on page_content with server-side BM25 scoring enabled
+            try:
+                self.client.create_payload_index(
+                    collection_name=self.collection_name,
+                    field_name="page_content",
+                    field_schema=models.TextIndexParams(
+                        type=models.TextIndexType.TEXT,
+                        tokenizer=models.TokenizerType.WORD,
+                        lowercase=True,
+                        scoring=True,
+                    ),
+                )
+            except Exception:
+                # Payload index may already exist
+                pass
+
+            # Ensure keyword indexes on tenant isolation fields required by Qdrant server for prefetch filtering
+            if not self.config.use_in_memory_qdrant and self.config.qdrant_url:
+                for field in ("connection_id", "user_id"):
+                    try:
+                        self.client.create_payload_index(
+                            collection_name=self.collection_name,
+                            field_name=field,
+                            field_schema=models.PayloadSchemaType.KEYWORD,
+                        )
+                    except Exception:
+                        pass
         except Exception as exc:
             raise ConnectionError(
                 f"Failed to connect to Qdrant at '{self.config.qdrant_url}': {exc}"
@@ -144,6 +171,82 @@ class QdrantVectorStore:
         results = self.client.query_points(
             collection_name=self.collection_name,
             query=query_vector,
+            query_filter=query_filter,
+            limit=limit,
+            with_payload=True,
+        )
+
+        documents_with_scores: List[Tuple[Document, float]] = []
+        for point in results.points:
+            payload = dict(point.payload or {})
+            page_content = payload.pop("page_content", "")
+            doc = Document(page_content=page_content, metadata=payload)
+            score = float(point.score or 0.0)
+            documents_with_scores.append((doc, score))
+
+        return documents_with_scores
+
+    def hybrid_search_rrf(
+        self,
+        query_vector: List[float],
+        query_text: str,
+        limit: int = 15,
+        dense_limit: Optional[int] = None,
+        sparse_limit: Optional[int] = None,
+        connection_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+    ) -> List[Tuple[Document, float]]:
+        """Qdrant Native Hybrid Search: Fuses dense semantic vector search and native BM25 search using Qdrant server-side RRF.
+
+        Args:
+            query_vector: 1024-dimensional query embedding vector from Cohere.
+            query_text: Natural language query string for Qdrant server-side BM25 ranking.
+            limit: Maximum fused candidates to retrieve.
+            dense_limit: Candidate ceiling for dense vector prefetch.
+            sparse_limit: Candidate ceiling for BM25 text prefetch.
+            connection_id: Optional connection ID filter to prevent cross-tenant leakage.
+            user_id: Optional user ID filter.
+
+        Returns:
+            List[Tuple[Document, float]]: Retrieved LangChain Documents ordered by Qdrant native RRF score.
+        """
+        must_conditions: List[models.FieldCondition] = []
+        if connection_id:
+            must_conditions.append(
+                models.FieldCondition(
+                    key="connection_id",
+                    match=models.MatchValue(value=connection_id),
+                )
+            )
+        if user_id:
+            must_conditions.append(
+                models.FieldCondition(
+                    key="user_id",
+                    match=models.MatchValue(value=user_id),
+                )
+            )
+
+        query_filter = models.Filter(must=must_conditions) if must_conditions else None
+        d_limit = dense_limit or self.config.dense_limit
+        s_limit = sparse_limit or self.config.sparse_limit
+        clean_query = query_text.strip() or " "
+
+        results = self.client.query_points(
+            collection_name=self.collection_name,
+            prefetch=[
+                models.Prefetch(
+                    query=query_vector,
+                    filter=query_filter,
+                    limit=d_limit,
+                ),
+                models.Prefetch(
+                    query=models.TextQuery(text=clean_query),
+                    using="page_content",
+                    filter=query_filter,
+                    limit=s_limit,
+                ),
+            ],
+            query=models.FusionQuery(fusion=models.Fusion.RRF),
             query_filter=query_filter,
             limit=limit,
             with_payload=True,

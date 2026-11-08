@@ -7,6 +7,7 @@
     "./src/python",
     "./server/src/python"
   ],
-  "python.defaultInterpreterPath": "${workspaceFolder}/server/.venv/bin/python"
+  "python.defaultInterpreterPath": "${workspaceFolder}/server/.venv/bin/python",
+  "python.pyrefly.configPath": "${workspaceFolder}/pyproject.toml"
 }
 
