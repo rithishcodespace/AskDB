@@ -328,6 +328,30 @@ def handle_request(raw_line: str) -> None:
             })
             return
 
+        # 13. RETRIEVE SCHEMA (RAG hybrid search via retriever.py)
+        if action in ("retrieve_schema", "retrieve", "query_schema", "get_schema_context"):
+            query = payload.get("query") or payload.get("prompt") or payload.get("question") or ""
+            user_id = payload.get("user_id")
+            connection_id = payload.get("connection_id") or payload.get("database_id")
+            index_version = payload.get("index_version")
+            top_k = payload.get("top_k", 5)
+
+            from rag.retriever import retrieve_schema
+            result = retrieve_schema(
+                query=query,
+                user_id=user_id,
+                connection_id=connection_id,
+                database_id=connection_id,
+                index_version=index_version,
+                top_k=int(top_k),
+            )
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": result,
+            })
+            return
+
         # UNRECOGNIZED ACTION
         send_response({
             "id": req_id,

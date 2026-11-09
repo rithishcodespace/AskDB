@@ -362,6 +362,25 @@ class PythonWorkerService {
   }
 
   /**
+   * Retrieve relevant schema documents from Qdrant via retriever.py.
+   *
+   * @param {string} query - Natural language user question or SQL prompt.
+   * @param {Object} options - { userId, connectionId, indexVersion, topK }
+   * @returns {Promise<Object>} Object containing retrieved documents, scores, and markdown schema_context.
+   */
+  async retrieveSchema(query, options = {}) {
+    return this.sendRequest("retrieve_schema", {
+      query: String(query || ""),
+      prompt: String(query || ""),
+      user_id: options.userId ? String(options.userId) : null,
+      connection_id: options.connectionId ? String(options.connectionId) : null,
+      database_id: options.connectionId ? String(options.connectionId) : null,
+      index_version: options.indexVersion !== undefined && options.indexVersion !== null ? Number(options.indexVersion) : null,
+      top_k: options.topK || options.top_k || 5,
+    }, 25000);
+  }
+
+  /**
    * Checks whether the Python process is currently alive.
    */
   isAlive() {

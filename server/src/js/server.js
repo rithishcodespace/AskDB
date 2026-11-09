@@ -42,8 +42,10 @@ app.get("/health", (req,res, next) => {
 // Auth Routes (Google Login)
 app.use("/api/auth", authRoutes);
 
-// Chat Routes
+// Chat & Query Execution Routes (supports POST /query, POST /api/query, and POST /api/chat/query)
 app.use("/api/chat", chatRoutes);
+app.use("/api/query", chatRoutes);
+app.use("/query", chatRoutes);
 
 // Connection Routes
 app.use("/api/connections", connectionRoutes);

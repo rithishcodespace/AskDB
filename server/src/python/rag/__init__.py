@@ -10,7 +10,7 @@ from .config import RAGConfig, get_rag_config
 from .embeddings import CohereEmbeddings
 from .pipeline import AskDBRAGPipeline
 from .reranker import CohereReranker
-from .retriever import AskDBHybridRetriever, format_schema_context
+from .retriever import AskDBHybridRetriever, format_schema_context, retrieve_schema
 from .schema_chunker import SchemaChunker
 from .schema_ingestion import (
     extract_schema_with_mcp,
@@ -29,6 +29,7 @@ __all__ = [
     "CohereReranker",
     "AskDBHybridRetriever",
     "format_schema_context",
+    "retrieve_schema",
     "SchemaChunker",
     "QdrantVectorStore",
     "extract_schema_with_mcp",

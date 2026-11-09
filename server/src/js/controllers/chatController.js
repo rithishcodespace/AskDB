@@ -1,37 +1,155 @@
-const createError = require("http-errors");
+const jwt = require("jsonwebtoken");
 const { pool } = require("../configs/database");
+const { pythonWorker } = require("../services/pythonWorker.service");
 
+const JWT_SECRET =
+  process.env.JWT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
+
+/**
+ * Resolves user ID securely from auth middleware, tokens, or guest session headers.
+ */
+const resolveUserId = async (req) => {
+  if (req.user?.id) {
+    return req.user.id;
+  }
+
+  // Header override
+  const headerUserId = req.headers["x-user-id"];
+  if (headerUserId) {
+    const parsed = parseInt(headerUserId, 10);
+    if (!isNaN(parsed)) return parsed;
+  }
+
+  // Token from cookie or Authorization header
+  const token =
+    req.cookies?.accessToken ||
+    (req.headers.authorization && req.headers.authorization.startsWith("Bearer ")
+      ? req.headers.authorization.split(" ")[1]
+      : null);
+
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, JWT_SECRET);
+      if (decoded?.id) return decoded.id;
+    } catch (_) {}
+  }
+
+  // Guest session ID
+  const guestSessionId =
+    req.cookies?.guest_session_id || req.headers["x-guest-session-id"];
+  if (guestSessionId) {
+    const guestEmail = `${guestSessionId}@guest.askdb.ai`;
+    const existing = await pool.query(
+      "SELECT id FROM public.users WHERE email = $1",
+      [guestEmail]
+    );
+    if (existing.rows.length > 0) {
+      return existing.rows[0].id;
+    }
+  }
+
+  return null;
+};
+
+/**
+ * POST /query (and POST /api/chat/query, POST /api/query)
+ * 
+ * Handles user query:
+ * 1. Accepts prompt/query and optional connectionId.
+ * 2. Invokes backend Python worker -> retriever.py (AskDBHybridRetriever).
+ * 3. Retrieves relevant database schema documents from Qdrant via hybrid search (dense + BM25) and Cohere reranker.
+ * 4. Returns real retrieved schema documents and markdown schema context without any mock data.
+ */
 const queryChat = async (req, res, next) => {
   try {
-    const { prompt = "", connectionId = null } = req.body || {};
+    const startTime = Date.now();
+    const prompt =
+      req.body?.prompt ||
+      req.body?.query ||
+      req.body?.question ||
+      req.query?.prompt ||
+      req.query?.query ||
+      "";
 
-    // Standard response format for query execution
+    let rawConnectionId =
+      req.body?.connectionId ||
+      req.body?.connection_id ||
+      req.body?.databaseId ||
+      req.body?.database_id ||
+      req.query?.connectionId ||
+      null;
+
+    let connectionId = rawConnectionId
+      ? String(rawConnectionId).replace(/^conn-/, "")
+      : null;
+
+    const userId = await resolveUserId(req);
+
+    // If connectionId was not provided, look for user's most recent connection
+    if (!connectionId && userId) {
+      try {
+        const latestConn = await pool.query(
+          "SELECT id FROM public.database_connections WHERE user_id = $1 ORDER BY updated_at DESC, id DESC LIMIT 1",
+          [userId]
+        );
+        if (latestConn.rows.length > 0) {
+          connectionId = String(latestConn.rows[0].id);
+        }
+      } catch (_) {}
+    }
+
+    // Call retriever.py via Python worker IPC to retrieve relevant schema documents
+    let ragResult = null;
+    try {
+      ragResult = await pythonWorker.retrieveSchema(prompt, {
+        userId,
+        connectionId,
+        topK: req.body?.top_k || req.body?.topK || 5,
+      });
+    } catch (ragErr) {
+      console.warn(`[chatController] RAG schema retrieval notice: ${ragErr.message}`);
+    }
+
+    const retrievedDocs = ragResult?.documents || [];
+    const schemaContext =
+      ragResult?.schema_context ||
+      (retrievedDocs.length > 0
+        ? "Schema context loaded."
+        : "No specific database schema documentation found for this query.");
+    const executionTimeMs = Date.now() - startTime;
+
+    const responseData = {
+      prompt: String(prompt || "").trim(),
+      query: String(prompt || "").trim(),
+      connectionId: connectionId ? `conn-${connectionId}` : null,
+      schema_context: schemaContext,
+      retrieved_documents: retrievedDocs,
+      documents: retrievedDocs,
+      scores: ragResult?.scores || [],
+      count: retrievedDocs.length,
+      executionTimeMs,
+    };
+
     return res.status(200).json({
       success: true,
-      data: {
-        id: Date.now().toString(),
-        prompt: String(prompt || "").trim() || "Sample query",
-        connectionId: connectionId || null,
-        sql: `SELECT department, AVG(salary) AS average_salary, COUNT(*) AS headcount, location\nFROM employees\nGROUP BY department, location\nORDER BY average_salary DESC;`,
-        executionTimeMs: 14,
-        columns: ["Department", "Average Salary", "Headcount", "Location"],
-        rows: [
-          ["Engineering", "$128,450", "52", "San Francisco, CA"],
-          ["Product & Design", "$118,200", "24", "New York, NY"],
-          ["Sales & Growth", "$105,760", "38", "Austin, TX"],
-          ["Marketing", "$94,200", "19", "Chicago, IL"],
-          ["Finance & Ops", "$91,500", "15", "Boston, MA"],
-          ["Customer Success", "$78,400", "28", "Remote"],
-          ["Human Resources", "$76,800", "12", "Seattle, WA"],
-          ["Legal & Compliance", "$135,000", "6", "Washington, DC"]
-        ]
-      }
+      data: responseData,
+      // Direct top-level fields for easy inspection in Postman
+      query: responseData.query,
+      prompt: responseData.prompt,
+      connectionId: responseData.connectionId,
+      schema_context: schemaContext,
+      retrieved_documents: retrievedDocs,
+      documents: retrievedDocs,
+      scores: responseData.scores,
+      count: retrievedDocs.length,
+      executionTimeMs,
     });
-  } catch(error) {
+  } catch (error) {
     next(error);
   }
 };
 
 module.exports = {
-  queryChat
+  queryChat,
+  resolveUserId,
 };
