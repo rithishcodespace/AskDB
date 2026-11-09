@@ -381,6 +381,33 @@ class PythonWorkerService {
   }
 
   /**
+   * Run multi-stage input guardrail protection (Input validation -> Prompt injection -> Topic & intent -> Sensitive data/PII).
+   *
+   * @param {string} prompt - User query or prompt text.
+   * @returns {Promise<Object>} Object with { allowed: boolean, stage: string|null, reason: string|null, message: string|null }
+   */
+  async validateInput(prompt) {
+    return this.sendRequest("validate_input", {
+      query: String(prompt || ""),
+      prompt: String(prompt || ""),
+    }, 15000);
+  }
+
+  /**
+   * Run SQLGlot AST validation to ensure query is syntactically valid and strictly read-only.
+   *
+   * @param {string} sql - SQL query string.
+   * @param {string|null} dialect - Target dialect (e.g., 'postgresql', 'mysql', 'sqlite').
+   * @returns {Promise<Object>}
+   */
+  async validateSql(sql, dialect = null) {
+    return this.sendRequest("validate_sql", {
+      sql: String(sql || ""),
+      dialect: dialect || null,
+    }, 15000);
+  }
+
+  /**
    * Checks whether the Python process is currently alive.
    */
   isAlive() {

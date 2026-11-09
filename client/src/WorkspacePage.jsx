@@ -1064,6 +1064,17 @@ export default function WorkspacePage({ user, onLogout }) {
           }
           if (json.data.executionTimeMs) latency = `${json.data.executionTimeMs}ms`;
         }
+      } else {
+        const errorJson = await res.json().catch(() => ({}));
+        if (errorJson.blocked || res.status === 400) {
+          sql = null;
+          cols = [];
+          rows = [];
+          textResult = errorJson.message || errorJson.data?.message || 'Query blocked by safety guardrails.';
+        } else {
+          textResult = errorJson.message || 'Failed to process query.';
+        }
+        if (errorJson.executionTimeMs) latency = `${errorJson.executionTimeMs}ms`;
       }
     } catch (e) {
       // Fallback kept optimistic

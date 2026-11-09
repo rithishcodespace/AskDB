@@ -352,6 +352,31 @@ def handle_request(raw_line: str) -> None:
             })
             return
 
+        # 14. INPUT GUARDRAIL VALIDATION (Input Validation -> Prompt Injection -> Topic & Intent -> Sensitive Data / PII)
+        if action in ("validate_input", "check_guardrails", "guardrail_check"):
+            query = payload.get("query") or payload.get("prompt") or payload.get("question") or ""
+            from guardrails.input_guard import validate_input
+            result = validate_input(str(query))
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": result,
+            })
+            return
+
+        # 15. SQL GUARDRAIL VALIDATION (SQLGlot AST validation & Read-Only Check)
+        if action in ("validate_sql", "check_sql", "sql_guard"):
+            sql = payload.get("sql") or payload.get("query") or ""
+            dialect = payload.get("dialect")
+            from guardrails.sql_guard import validate_sql
+            result = validate_sql(str(sql), dialect=dialect)
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": result,
+            })
+            return
+
         # UNRECOGNIZED ACTION
         send_response({
             "id": req_id,

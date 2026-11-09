@@ -11,48 +11,16 @@ from sqlalchemy import text
 import sqlglot
 from sqlglot import exp
 
+from guardrails.sql_guard import SQLGuard, FORBIDDEN_MUTATION_NODES, DANGEROUS_FUNCTIONS
 from .connection import _resolve_engine
 from .schema import _json_safe
-
-# Forbidden mutation AST classes in SQLGlot
-_MUTATION_CLASSES = (
-    exp.Insert,
-    exp.Update,
-    exp.Delete,
-    exp.Drop,
-    exp.Alter,
-    exp.Create,
-    exp.Command,
-    exp.Undrop,
-)
 
 
 def _check_readonly_ast(sql: str, dialect: Optional[str] = None) -> tuple[bool, str, Optional[str]]:
     """Parse SQL with SQLGlot and verify it contains exactly one read-only SELECT query."""
-    if not sql or not sql.strip():
-        return False, "Query is empty.", None
-
-    clean = sql.strip()
-    try:
-        parsed = sqlglot.parse(clean, read=dialect)
-    except Exception as exc:
-        return False, f"SQL syntax error: {exc}", None
-
-    if not parsed or len(parsed) != 1 or parsed[0] is None:
-        return False, "Query must be exactly one single SQL statement.", None
-
-    stmt = parsed[0]
-
-    # Walk AST to detect any nested or injected mutation expressions
-    for node in stmt.walk():
-        if isinstance(node, _MUTATION_CLASSES):
-            return False, f"Mutation statement '{type(node).__name__.upper()}' is strictly prohibited.", None
-
-    # Check root node
-    if not isinstance(stmt, (exp.Select, exp.Union, exp.Selectable)):
-        return False, f"Only SELECT queries (including CTEs) are permitted. Received: '{type(stmt).__name__}'.", None
-
-    return True, "Valid read-only query.", type(stmt).__name__
+    guard = SQLGuard(default_dialect=dialect)
+    res = guard.validate(sql, dialect=dialect)
+    return res.allowed, res.message, res.statement_type
 
 
 def validate_sql(sql: str, dialect: Optional[str] = None) -> Dict[str, Any]:
@@ -65,16 +33,8 @@ def validate_sql(sql: str, dialect: Optional[str] = None) -> Dict[str, Any]:
     Returns:
         Structured validation response indicating whether query is valid and read-only.
     """
-    valid, message, statement_type = _check_readonly_ast(sql, dialect)
-    return {
-        "success": valid,
-        "valid": valid,
-        "is_readonly": valid,
-        "statement_type": statement_type,
-        "dialect": dialect,
-        "message": message if valid else None,
-        "error": None if valid else message,
-    }
+    guard = SQLGuard(default_dialect=dialect)
+    return guard.validate(sql, dialect=dialect).to_dict()
 
 
 def explain_query(user_id: str, connection_id: str, sql: str) -> Dict[str, Any]:

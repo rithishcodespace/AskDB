@@ -98,6 +98,68 @@ const queryChat = async (req, res, next) => {
       } catch (_) {}
     }
 
+    // -------------------------------------------------------------------------
+    // Guardrail Protection Layer:
+    // 1. Input Validation
+    // 2. Prompt Injection Detection
+    // 3. Topic & Intent Validation
+    // 4. Sensitive Data / PII Detection
+    // -------------------------------------------------------------------------
+    if (!prompt || !String(prompt).trim()) {
+      const executionTimeMs = Date.now() - startTime;
+      return res.status(400).json({
+        success: false,
+        blocked: true,
+        guardrail: "input_guard",
+        stage: "input_validation",
+        reason: "empty_query",
+        message: "Query cannot be empty. Please ask a database question.",
+        details: {},
+        data: {
+          prompt: "",
+          query: "",
+          blocked: true,
+          stage: "input_validation",
+          reason: "empty_query",
+          message: "Query cannot be empty. Please ask a database question.",
+          executionTimeMs,
+        },
+        executionTimeMs,
+      });
+    }
+
+    let guardResult = null;
+    try {
+      guardResult = await pythonWorker.validateInput(prompt);
+    } catch (guardErr) {
+      console.warn(`[chatController] Guardrail validation notice: ${guardErr.message}`);
+    }
+
+    // Decision: If input is blocked, DO NOT proceed with RAG or MCP. Return feedback to user immediately.
+    if (guardResult && guardResult.allowed === false) {
+      const executionTimeMs = Date.now() - startTime;
+      return res.status(400).json({
+        success: false,
+        blocked: true,
+        guardrail: "input_guard",
+        stage: guardResult.stage,
+        reason: guardResult.reason,
+        message: guardResult.message || "Query blocked by safety guardrails.",
+        details: guardResult.details || {},
+        data: {
+          prompt: String(prompt || "").trim(),
+          query: String(prompt || "").trim(),
+          blocked: true,
+          stage: guardResult.stage,
+          reason: guardResult.reason,
+          message: guardResult.message || "Query blocked by safety guardrails.",
+          executionTimeMs,
+        },
+        executionTimeMs,
+      });
+    }
+
+    // Input allowed -> Proceed with RAG schema retrieval and MCP tools!
     // Call retriever.py via Python worker IPC to retrieve relevant schema documents
     let ragResult = null;
     try {
