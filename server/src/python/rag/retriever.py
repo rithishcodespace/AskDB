@@ -56,6 +56,7 @@ class AskDBHybridRetriever(BaseRetriever):
     connection_id: Optional[str] = None
     database_id: Optional[str] = None
     user_id: Optional[str] = None
+    index_version: Optional[int] = None
     top_k: int = 5
 
     class Config:
@@ -72,6 +73,10 @@ class AskDBHybridRetriever(BaseRetriever):
         query_vector = self.embeddings.embed_query(query)
 
         target_db = self.database_id or self.connection_id
+        resolved_version = self.index_version
+        if resolved_version is None and self.user_id and target_db:
+            from .schema_ingestion import get_active_version
+            resolved_version = get_active_version(str(self.user_id), str(target_db), store=self.vector_store)
 
         # 2. Perform Qdrant Native Hybrid Search (Dense + Server-side BM25 fused with Native RRF)
         fused_results = self.vector_store.hybrid_search_rrf(
@@ -81,6 +86,7 @@ class AskDBHybridRetriever(BaseRetriever):
             connection_id=self.connection_id,
             database_id=target_db,
             user_id=self.user_id,
+            index_version=resolved_version,
         )
 
         if not fused_results:

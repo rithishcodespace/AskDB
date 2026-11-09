@@ -374,6 +374,14 @@ const connectConnection = async (req, res, next) => {
     let ragResult = null;
     try {
       ragResult = await pythonWorker.ingestSchema(userId, dbId);
+      const activeVer = ragResult?.active_version || ragResult?.data?.active_version;
+      if (activeVer) {
+        await pool.query(
+          "UPDATE public.database_connections SET schema_version = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
+          [activeVer, dbId, userId]
+        );
+        row.schema_version = activeVer;
+      }
     } catch (ragErr) {
       console.warn(`[connectionController] Schema RAG ingestion notice: ${ragErr.message}`);
     }
@@ -388,6 +396,94 @@ const connectConnection = async (req, res, next) => {
         driver: engineRes?.driver,
       },
       rag_ingestion: ragResult?.data || ragResult,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/connections/:id/reindex (and POST /api/connections/reindex)
+ * Re-indexes an existing database connection:
+ * - Verifies user authentication and connection ownership.
+ * - Ensures connection engine is active in Python worker (or connects it).
+ * - Executes failure-safe versioned index-and-swap schema re-indexing via pythonWorker.
+ * - Updates schema_version in public.database_connections.
+ * - Returns updated connection metadata and indexing statistics.
+ */
+const reindexConnection = async (req, res, next) => {
+  try {
+    const rawId = req.params.id || req.body.id || req.body.connectionId;
+    const dbId = parseInt(String(rawId).replace(/^conn-/, ""), 10);
+
+    if (isNaN(dbId)) {
+      return res.status(400).json({ success: false, message: "Invalid connection ID" });
+    }
+
+    const userId = await resolveUserId(req, res);
+
+    // Verify connection ownership securely
+    const checkQuery = "SELECT * FROM public.database_connections WHERE id = $1";
+    const checkRes = await pool.query(checkQuery, [dbId]);
+
+    if (checkRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: "Connection not found" });
+    }
+
+    const row = checkRes.rows[0];
+    if (row.user_id !== userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied. Connection owned by another user.",
+      });
+    }
+
+    // Ensure engine is active in Python worker; if not, initialize it
+    const statusRes = await pythonWorker.getConnectionStatus(userId, dbId);
+    if (!statusRes?.active) {
+      const config = {
+        type: row.type,
+        host: row.host,
+        port: row.port,
+        database_name: row.database_name,
+        username: row.username,
+        password: row.password,
+        ssl: row.ssl,
+        pooling: row.pooling,
+        filePath: row.host,
+      };
+      await pythonWorker.createEngine(userId, dbId, config);
+    }
+
+    // Run failure-safe versioned re-indexing
+    const reindexResult = await pythonWorker.reindexSchema(userId, dbId, {
+      enrich: req.body?.enrich,
+      safeSwap: req.body?.safeSwap !== false,
+    });
+
+    if (!reindexResult || !reindexResult.success) {
+      return res.status(500).json({
+        success: false,
+        message: reindexResult?.error || "Re-indexing failed",
+        active_version: reindexResult?.active_version,
+      });
+    }
+
+    // Update schema_version in database_connections
+    const activeVer = reindexResult.active_version || reindexResult.data?.active_version;
+    if (activeVer) {
+      await pool.query(
+        "UPDATE public.database_connections SET schema_version = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
+        [activeVer, dbId, userId]
+      );
+      row.schema_version = activeVer;
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Database schema re-indexed successfully",
+      connection: formatConnectionResponse(row),
+      reindex: reindexResult,
     });
   } catch (error) {
     next(error);
@@ -436,6 +532,13 @@ const deleteConnection = async (req, res, next) => {
       console.warn(`[connectionController] Remove engine error: ${e.message}`);
     }
 
+    // Delete Qdrant documents belonging to this user and connection
+    try {
+      await pythonWorker.deleteConnectionDocuments(userId, dbId);
+    } catch (e) {
+      console.warn(`[connectionController] Delete Qdrant docs error: ${e.message}`);
+    }
+
     // Delete record from application database
     await pool.query(
       "DELETE FROM public.database_connections WHERE id = $1 AND user_id = $2",
@@ -456,6 +559,7 @@ module.exports = {
   createConnection,
   getMyConnections,
   connectConnection,
+  reindexConnection,
   deleteConnection,
   parseConnectionString,
 };

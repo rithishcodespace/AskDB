@@ -165,6 +165,32 @@ class EngineManager:
             "error": test_res.get("error") if not test_res.get("success") else None,
         }
 
+    def remove_user_engines(self, user_id: Any) -> int:
+        """Dispose of and remove all engines registered for a specific user.
+
+        Args:
+            user_id: Identity of the user whose engines should be disposed.
+
+        Returns:
+            int: Number of engines cleanly disposed.
+        """
+        u_str = str(user_id)
+        engines_to_dispose = []
+        with self._lock:
+            keys_to_remove = [k for k in self._engines.keys() if k[0] == u_str]
+            for k in keys_to_remove:
+                engines_to_dispose.append(self._engines.pop(k))
+                self._configs.pop(k, None)
+
+        count = 0
+        for eng in engines_to_dispose:
+            try:
+                eng.dispose()
+                count += 1
+            except Exception:
+                pass
+        return count
+
     def dispose_all(self) -> int:
         """Dispose of all registered engines on shutdown. Returns count of disposed engines."""
         with self._lock:

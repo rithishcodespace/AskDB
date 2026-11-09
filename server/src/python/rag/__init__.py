@@ -12,7 +12,13 @@ from .pipeline import AskDBRAGPipeline
 from .reranker import CohereReranker
 from .retriever import AskDBHybridRetriever, format_schema_context
 from .schema_chunker import SchemaChunker
-from .schema_ingestion import extract_schema_with_mcp, ingest_database_schema
+from .schema_ingestion import (
+    extract_schema_with_mcp,
+    get_active_version,
+    ingest_database_schema,
+    reindex_database_schema,
+    set_active_version,
+)
 from .vector_store import QdrantVectorStore
 
 __all__ = [
@@ -27,4 +33,7 @@ __all__ = [
     "QdrantVectorStore",
     "extract_schema_with_mcp",
     "ingest_database_schema",
+    "reindex_database_schema",
+    "get_active_version",
+    "set_active_version",
 ]

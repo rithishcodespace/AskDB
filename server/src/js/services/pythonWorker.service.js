@@ -172,7 +172,7 @@ class PythonWorkerService {
   /**
    * Send a JSON-line command to the worker and await correlated response.
    */
-  async sendRequest(action, payload = {}, timeoutMs = 20000) {
+  async sendRequest(action, payload = {}, timeoutMs = 35000) {
     if (!this.child || this.child.killed) {
       this.start();
     }
@@ -272,13 +272,93 @@ class PythonWorkerService {
    * Run MCP-based schema extraction and RAG ingestion for a connected database.
    */
   async ingestSchema(userId, databaseId, options = {}) {
-    return this.sendRequest("ingest_schema", {
+    return this.sendRequest(
+      "ingest_schema",
+      {
+        user_id: String(userId),
+        database_id: String(databaseId),
+        connection_id: String(databaseId),
+        schema_name: options.schemaName || null,
+        enrich: Boolean(options.enrich),
+        safe_swap: options.safeSwap !== false,
+      },
+      45000
+    );
+  }
+
+  /**
+   * Run failure-safe versioned index-and-swap re-indexing for a database connection.
+   */
+  async reindexSchema(userId, databaseId, options = {}) {
+    return this.sendRequest(
+      "reindex_schema",
+      {
+        user_id: String(userId),
+        database_id: String(databaseId),
+        connection_id: String(databaseId),
+        schema_name: options.schemaName || null,
+        enrich: Boolean(options.enrich),
+        safe_swap: options.safeSwap !== false,
+      },
+      45000
+    );
+  }
+
+  /**
+   * Delete all Qdrant documents belonging to a user (e.g. on JWT/session expiration).
+   */
+  async deleteUserDocuments(userId) {
+    return this.sendRequest("delete_user_documents", {
+      user_id: String(userId),
+    });
+  }
+
+  /**
+   * Dispose all active database connection engines for a user in EngineManager.
+   */
+  async removeUserEngines(userId) {
+    return this.sendRequest("remove_user_engines", {
+      user_id: String(userId),
+    });
+  }
+
+  /**
+   * Delete Qdrant documents belonging to a specific user and connection.
+   */
+  async deleteConnectionDocuments(userId, connectionId) {
+    return this.sendRequest("delete_connection_documents", {
+      user_id: String(userId),
+      connection_id: String(connectionId),
+      database_id: String(connectionId),
+    });
+  }
+
+  /**
+   * Count Qdrant documents matching filters (user_id, connection_id, index_version).
+   */
+  async countDocuments(userId = null, connectionId = null, indexVersion = null) {
+    return this.sendRequest("count_documents", {
+      user_id: userId !== null ? String(userId) : null,
+      connection_id: connectionId !== null ? String(connectionId) : null,
+      index_version: indexVersion !== null ? parseInt(indexVersion, 10) : null,
+    });
+  }
+
+  /**
+   * Retrieve active indexing version for a user connection.
+   */
+  async getActiveVersion(userId, databaseId) {
+    return this.sendRequest("get_active_version", {
       user_id: String(userId),
       database_id: String(databaseId),
-      connection_id: String(databaseId),
-      schema_name: options.schemaName || null,
-      enrich: Boolean(options.enrich),
     });
+  }
+
+  /**
+   * Fast seed test documents into Qdrant for lifecycle testing without external Cohere calls.
+   */
+  async upsertTestDocuments(documents) {
+    return this.sendRequest("upsert_test_documents", { documents });
   }
 
   /**

@@ -158,23 +158,39 @@ const handleGoogleCallback = async (req, res) => {
     const result = await pool.query(upsertQuery, [googleId, email, name, picture]);
     const user = result.rows[0];
 
-    // 4. Generate application JWT access token (prevents user from having to log in again and again)
+    // 4. Generate application JWT access token and register session
+    const sessionId = crypto.randomUUID();
+    const expiresInSeconds = 7 * 24 * 60 * 60; // 7 days
+    const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
+
     const accessToken = jwt.sign(
       {
         id: user.id,
+        sessionId,
         email: user.email,
         googleId: user.google_id
       },
       JWT_SECRET,
-      { expiresIn: "7d" }
+      { expiresIn: expiresInSeconds }
     );
+
+    try {
+      await pool.query(
+        `INSERT INTO public.user_sessions (session_id, user_id, expires_at, created_at, last_active_at)
+         VALUES ($1, $2, $3, NOW(), NOW())
+         ON CONFLICT (session_id) DO UPDATE SET expires_at = EXCLUDED.expires_at, last_active_at = NOW()`,
+        [sessionId, user.id, expiresAt]
+      );
+    } catch (sessErr) {
+      console.warn("[authController] Failed to record OAuth session:", sessErr.message);
+    }
 
     // 5. Store JWT access token in HTTP-only cookie
     res.cookie("accessToken", accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
-      maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+      maxAge: expiresInSeconds * 1000 // 7 days
     });
 
     // Sanitized user profile for client
@@ -230,9 +246,31 @@ const getCurrentUser = async (req, res) => {
 };
 
 /**
- * Controller to log out by clearing the access token cookie
+ * Controller to log out by clearing the access token cookie and removing session
  */
-const logout = (req, res) => {
+const logout = async (req, res) => {
+  try {
+    const token =
+      req.cookies?.accessToken ||
+      req.cookies?.token ||
+      (req.headers.authorization?.startsWith("Bearer ")
+        ? req.headers.authorization.split(" ")[1]
+        : null);
+
+    if (token) {
+      try {
+        const decoded = jwt.decode(token);
+        if (decoded?.sessionId) {
+          await pool.query("DELETE FROM public.user_sessions WHERE session_id = $1", [
+            decoded.sessionId,
+          ]);
+        }
+      } catch (e) {}
+    }
+  } catch (err) {
+    console.warn("[authController] Logout session cleanup error:", err.message);
+  }
+
   res.clearCookie("accessToken");
   res.clearCookie("token");
   return res.status(200).json({
@@ -265,29 +303,46 @@ const verifyPassword = (password, storedHash) => {
 };
 
 /**
- * Signs JWT token and sets HTTP-only cookie
+ * Signs JWT token, records user session, and sets HTTP-only cookie
  */
-const sendAuthTokenResponse = (res, user, statusCode = 200) => {
+const sendAuthTokenResponse = async (res, user, statusCode = 200) => {
+  const sessionId = crypto.randomUUID();
+  const expiresInSeconds = 7 * 24 * 60 * 60; // 7 days
+  const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
+
   const accessToken = jwt.sign(
     {
       id: user.id,
+      sessionId,
       email: user.email,
       googleId: user.google_id
     },
     JWT_SECRET,
-    { expiresIn: "7d" }
+    { expiresIn: expiresInSeconds }
   );
+
+  try {
+    await pool.query(
+      `INSERT INTO public.user_sessions (session_id, user_id, expires_at, created_at, last_active_at)
+       VALUES ($1, $2, $3, NOW(), NOW())
+       ON CONFLICT (session_id) DO UPDATE SET expires_at = EXCLUDED.expires_at, last_active_at = NOW()`,
+      [sessionId, user.id, expiresAt]
+    );
+  } catch (sessErr) {
+    console.warn("[authController] Failed to record session in user_sessions:", sessErr.message);
+  }
 
   res.cookie("accessToken", accessToken, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
-    maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+    maxAge: expiresInSeconds * 1000 // 7 days
   });
 
   return res.status(statusCode).json({
     success: true,
     token: accessToken,
+    sessionId,
     user: {
       id: user.id,
       googleId: user.google_id,
@@ -362,7 +417,7 @@ const loginWithCredentials = async (req, res, next) => {
       user = insertResult.rows[0];
     }
 
-    return sendAuthTokenResponse(res, user, 200);
+    return await sendAuthTokenResponse(res, user, 200);
   } catch (error) {
     next(error);
   }
@@ -403,7 +458,24 @@ const registerWithCredentials = async (req, res, next) => {
       [normalizedEmail, displayName, hashedPassword]
     );
 
-    return sendAuthTokenResponse(res, result.rows[0], 201);
+    return await sendAuthTokenResponse(res, result.rows[0], 201);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Controller to trigger scheduled/on-demand session expiration cleanup
+ */
+const cleanupSessionsEndpoint = async (req, res, next) => {
+  try {
+    const { cleanupExpiredSessions } = require("../services/sessionCleanup.service");
+    const result = await cleanupExpiredSessions();
+    return res.status(200).json({
+      success: true,
+      message: "Expired session cleanup completed successfully",
+      result,
+    });
   } catch (error) {
     next(error);
   }
@@ -415,5 +487,7 @@ module.exports = {
   getCurrentUser,
   logout,
   loginWithCredentials,
-  registerWithCredentials
+  registerWithCredentials,
+  cleanupSessionsEndpoint,
+  sendAuthTokenResponse,
 };

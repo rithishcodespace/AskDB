@@ -148,6 +148,25 @@ class AskDBRAGPipeline:
             embeddings=self.embeddings,
         )
 
+    def reindex_database_schema(
+        self,
+        user_id: str,
+        database_id: str,
+        schema_name: Optional[str] = None,
+        enrich: bool = False,
+    ) -> Dict[str, Any]:
+        """Failure-safe versioned index-and-swap schema re-indexing."""
+        from .schema_ingestion import reindex_database_schema as _reindex_db_schema
+        return _reindex_db_schema(
+            user_id=user_id,
+            database_id=database_id,
+            schema_name=schema_name,
+            enrich=enrich,
+            config=self.config,
+            vector_store=self.vector_store,
+            embeddings=self.embeddings,
+        )
+
     # ------------------------------------------------------------------
     # HYBRID RETRIEVAL ENGINE (Dense + Qdrant Native BM25 -> Qdrant Native RRF -> Cohere Rerank)
     # ------------------------------------------------------------------
@@ -158,6 +177,7 @@ class AskDBRAGPipeline:
         connection_id: Optional[str] = None,
         database_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        index_version: Optional[int] = None,
         top_k: Optional[int] = None,
         top_n: Optional[int] = None,
     ) -> Dict[str, Any]:
@@ -174,6 +194,7 @@ class AskDBRAGPipeline:
             connection_id: Optional tenant connection ID filter.
             database_id: Optional database ID filter (alias for connection_id).
             user_id: Optional user ID filter.
+            index_version: Optional indexing version filter.
             top_k: Number of schema chunks to retrieve (defaults to config rerank_top_n).
             top_n: Alias for top_k.
 
@@ -196,6 +217,7 @@ class AskDBRAGPipeline:
             connection_id=connection_id,
             database_id=db_id,
             user_id=user_id,
+            index_version=index_version,
         )
 
         if not candidate_results:
@@ -234,6 +256,7 @@ class AskDBRAGPipeline:
         connection_id: Optional[str] = None,
         database_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        index_version: Optional[int] = None,
         top_k: int = 5,
     ) -> AskDBHybridRetriever:
         """Create a LangChain-compatible retriever instance for LangGraph agent integration."""
@@ -246,5 +269,6 @@ class AskDBRAGPipeline:
             connection_id=connection_id,
             database_id=target_db,
             user_id=user_id,
+            index_version=index_version,
             top_k=top_k,
         )

@@ -8,13 +8,57 @@ Qdrant native BM25 full-text indexing.
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+import threading
+from typing import Any, Dict, List, Optional, Tuple
 from langchain_core.documents import Document
 
 from .config import RAGConfig, get_rag_config
 from .embeddings import CohereEmbeddings
 from .schema_chunker import SchemaChunker
 from .vector_store import QdrantVectorStore
+from qdrant_client import models
+
+# In-memory locks and active version registry for versioned index-and-swap
+_REINDEX_LOCKS: Dict[Tuple[str, str], threading.Lock] = {}
+_LOCKS_MUTEX = threading.Lock()
+_ACTIVE_VERSIONS: Dict[Tuple[str, str], int] = {}
+
+
+def get_active_version(user_id: str, database_id: str, store: Optional[Any] = None) -> int:
+    """Retrieve the currently active indexing version for a connection."""
+    key = (str(user_id), str(database_id))
+    if key in _ACTIVE_VERSIONS:
+        return _ACTIVE_VERSIONS[key]
+
+    try:
+        from .vector_store import QdrantVectorStore
+        s = store or QdrantVectorStore()
+        pts, _ = s.client.scroll(
+            collection_name=s.collection_name,
+            scroll_filter=models.Filter(
+                must=[
+                    models.FieldCondition(key="user_id", match=models.MatchValue(value=str(user_id))),
+                    models.FieldCondition(key="connection_id", match=models.MatchValue(value=str(database_id))),
+                ]
+            ),
+            limit=10,
+            with_payload=True,
+        )
+        if pts:
+            versions = [int(p.payload.get("index_version", 1)) for p in pts if p.payload and "index_version" in p.payload]
+            if versions:
+                max_ver = max(versions)
+                _ACTIVE_VERSIONS[key] = max_ver
+                return max_ver
+    except Exception:
+        pass
+
+    return 1
+
+
+def set_active_version(user_id: str, database_id: str, version: int) -> None:
+    """Set the active indexing version for a connection."""
+    _ACTIVE_VERSIONS[(str(user_id), str(database_id))] = int(version)
 
 # Import MCP tools directly
 from mcp.tools.connection import get_database_info, test_connection
@@ -206,6 +250,208 @@ def extract_schema_with_mcp(
     }
 
 
+def reindex_database_schema(
+    user_id: str,
+    database_id: str,
+    schema_name: Optional[str] = None,
+    enrich: bool = False,
+    config: Optional[RAGConfig] = None,
+    vector_store: Optional[QdrantVectorStore] = None,
+    embeddings: Optional[CohereEmbeddings] = None,
+    safe_swap: bool = True,
+) -> Dict[str, Any]:
+    """Execute failure-safe versioned index-and-swap schema re-indexing.
+
+    Workflow:
+        1. Acquire per-(user_id, database_id) mutex to safely handle concurrent requests.
+        2. Determine active version and generate new_version = current_version + 1.
+        3. Extract verified database schema via MCP tools (test_connection, get_database_info,
+           list_tables, get_table_schema, get_foreign_keys, get_table_relationships).
+           -> If extraction fails, existing index remains 100% active and searchable.
+        4. Construct structured schema documents (one per table) with index_version = new_version.
+        5. Generate dense vectors using Cohere embed API.
+           -> If embedding fails, existing index remains 100% active and searchable.
+        6. Upload new documents to Qdrant tagged with index_version = new_version.
+        7. Verify that the new documents were successfully uploaded and indexed.
+           -> If verification fails, safely purge only the incomplete new_version documents,
+              keeping the previous active version intact.
+        8. Atomically switch the active indexing version to new_version.
+        9. Delete previous version documents only after new version is verified and active.
+
+    Args:
+        user_id: Authenticated user ID.
+        database_id: Connected database identifier.
+        schema_name: Optional database schema filter.
+        enrich: If True, captures sample records and table statistics.
+        config: Optional RAG configuration override.
+        vector_store: Optional vector store instance.
+        embeddings: Optional Cohere embeddings service.
+        safe_swap: If True (default), uses versioned index-and-swap. If False, deletes prior to indexing.
+
+    Returns:
+        Dict[str, Any]: Re-indexing outcome with version and point statistics.
+    """
+    u_key = (str(user_id), str(database_id))
+    with _LOCKS_MUTEX:
+        if u_key not in _REINDEX_LOCKS:
+            _REINDEX_LOCKS[u_key] = threading.Lock()
+        reindex_lock = _REINDEX_LOCKS[u_key]
+
+    with reindex_lock:
+        resolved_config = config or get_rag_config()
+        store = vector_store or QdrantVectorStore(config=resolved_config)
+        embeddings_service = embeddings or CohereEmbeddings(config=resolved_config)
+
+        current_ver = get_active_version(user_id, database_id, store)
+        new_ver = current_ver + 1 if safe_swap else 1
+
+        # Direct deletion if safe_swap is explicitly disabled
+        if not safe_swap:
+            try:
+                store.delete_by_connection(connection_id=database_id, user_id=user_id)
+            except Exception as del_err:
+                logger.warning(f"Pre-indexing deletion warning: {del_err}")
+
+        # Step 1: MCP-based schema extraction
+        try:
+            extracted = extract_schema_with_mcp(
+                user_id=user_id,
+                database_id=database_id,
+                schema_name=schema_name,
+                enrich=enrich,
+            )
+        except Exception as exc:
+            logger.error(f"Re-indexing MCP schema extraction failed for {database_id}: {exc}")
+            return {
+                "success": False,
+                "database_id": database_id,
+                "user_id": user_id,
+                "error": f"Schema extraction failed: {exc}",
+                "active_version": current_ver,
+            }
+
+        if not extracted.get("success"):
+            return {
+                **extracted,
+                "active_version": current_ver,
+            }
+
+        tables_data = extracted.get("tables_data", [])
+        if not tables_data:
+            return {
+                "success": True,
+                "database_id": database_id,
+                "user_id": user_id,
+                "indexed_count": 0,
+                "active_version": current_ver,
+                "message": extracted.get("message", "No tables to index."),
+            }
+
+        # Step 2: Schema Document Construction via SchemaChunker
+        chunker = SchemaChunker()
+        schema_documents: List[Document] = chunker.chunk_database_schema(
+            tables_data=tables_data,
+            relationships_data=extracted.get("relationships", []),
+            database_id=database_id,
+            user_id=user_id,
+            database_type=extracted.get("database_type"),
+            database_name=extracted.get("database_name"),
+            index_version=new_ver,
+        )
+
+        # Step 3: Dense Vector Generation via Cohere
+        texts = [doc.page_content for doc in schema_documents]
+        try:
+            dense_embeddings = embeddings_service.embed_documents(texts)
+        except Exception as emb_exc:
+            logger.error(f"Re-indexing dense vector generation failed for {database_id}: {emb_exc}")
+            # Previous active version remains untouched and searchable
+            return {
+                "success": False,
+                "database_id": database_id,
+                "user_id": user_id,
+                "error": f"Dense embedding generation failed: {emb_exc}",
+                "active_version": current_ver,
+            }
+
+        # Step 4: Upload new version documents into Qdrant
+        try:
+            point_ids = store.upsert_documents(schema_documents, dense_embeddings)
+        except Exception as up_exc:
+            logger.error(f"Re-indexing Qdrant upsert failed for {database_id}: {up_exc}")
+            # Clean up any partial new version points if attempted
+            try:
+                store.delete_by_connection(connection_id=database_id, user_id=user_id, index_version=new_ver)
+            except Exception:
+                pass
+            return {
+                "success": False,
+                "database_id": database_id,
+                "user_id": user_id,
+                "error": f"Qdrant document upload failed: {up_exc}",
+                "active_version": current_ver,
+            }
+
+        # Step 5: Verify new documents were successfully indexed in Qdrant
+        try:
+            pts, _ = store.client.scroll(
+                collection_name=store.collection_name,
+                scroll_filter=models.Filter(
+                    must=[
+                        models.FieldCondition(key="user_id", match=models.MatchValue(value=user_id)),
+                        models.FieldCondition(key="connection_id", match=models.MatchValue(value=database_id)),
+                        models.FieldCondition(key="index_version", match=models.MatchValue(value=new_ver)),
+                    ]
+                ),
+                limit=len(schema_documents) + 5,
+            )
+            verified_count = len(pts)
+        except Exception as v_exc:
+            logger.warning(f"Scroll verification notice: {v_exc}")
+            verified_count = len(point_ids)
+
+        if verified_count != len(schema_documents):
+            # Verification failed! Safely clean up new_ver points only
+            try:
+                store.delete_by_connection(connection_id=database_id, user_id=user_id, index_version=new_ver)
+            except Exception:
+                pass
+            return {
+                "success": False,
+                "database_id": database_id,
+                "user_id": user_id,
+                "error": f"Verification mismatch: expected {len(schema_documents)} points, found {verified_count}",
+                "active_version": current_ver,
+            }
+
+        # Step 6: Safely switch active indexing version
+        set_active_version(user_id, database_id, new_ver)
+
+        # Step 7: Delete previous version's documents only after new version becomes active
+        try:
+            store.delete_connection_old_versions(
+                connection_id=database_id,
+                user_id=user_id,
+                keep_version=new_ver,
+            )
+        except Exception as del_exc:
+            logger.debug(f"Old version cleanup notice for {database_id}: {del_exc}")
+
+        return {
+            "success": True,
+            "database_id": database_id,
+            "user_id": user_id,
+            "database_type": extracted.get("database_type"),
+            "database_name": extracted.get("database_name"),
+            "tables_indexed": [t["table_name"] for t in tables_data],
+            "indexed_count": len(schema_documents),
+            "point_ids": point_ids,
+            "active_version": new_ver,
+            "previous_version": current_ver,
+            "message": f"Successfully indexed version {new_ver} ({len(schema_documents)} tables) for database '{database_id}' into Qdrant.",
+        }
+
+
 def ingest_database_schema(
     user_id: str,
     database_id: str,
@@ -215,83 +461,13 @@ def ingest_database_schema(
     vector_store: Optional[QdrantVectorStore] = None,
     embeddings: Optional[CohereEmbeddings] = None,
 ) -> Dict[str, Any]:
-    """Execute full automated pipeline: MCP Schema Extraction -> Cohere Embed -> Qdrant Hybrid Indexing.
-
-    Flow:
-        1. Extract verified schema via MCP tools (test_connection, get_database_info, list_tables, get_table_schema, get_foreign_keys, get_table_relationships).
-        2. Construct structured schema documents (one per table, embedding relevant relationship info).
-        3. Generate dense vectors using Cohere embed API (embed-english-v3.0).
-        4. Upsert into Qdrant with original schema text and multi-tenant payload metadata.
-        5. Qdrant full-text index automatically indexes payload for server-side BM25 scoring.
-
-    Args:
-        user_id: Authenticated user ID.
-        database_id: Connected database identifier.
-        schema_name: Optional database schema filter.
-        enrich: If True, optionally captures sample records and table statistics.
-        config: Optional RAG configuration override.
-
-    Returns:
-        Dict[str, Any]: Ingestion outcome, point count, and indexed table summary.
-    """
-    resolved_config = config or get_rag_config()
-
-    # 1. MCP-based schema extraction
-    extracted = extract_schema_with_mcp(
+    """Execute automated schema ingestion via versioned index-and-swap."""
+    return reindex_database_schema(
         user_id=user_id,
         database_id=database_id,
         schema_name=schema_name,
         enrich=enrich,
+        config=config,
+        vector_store=vector_store,
+        embeddings=embeddings,
     )
-
-    if not extracted.get("success"):
-        return extracted
-
-    tables_data = extracted.get("tables_data", [])
-    if not tables_data:
-        return {
-            "success": True,
-            "database_id": database_id,
-            "indexed_count": 0,
-            "message": extracted.get("message", "No tables to index."),
-        }
-
-    # 2. Schema Document Construction via SchemaChunker
-    chunker = SchemaChunker()
-    schema_documents: List[Document] = chunker.chunk_database_schema(
-        tables_data=tables_data,
-        relationships_data=extracted.get("relationships", []),
-        database_id=database_id,
-        user_id=user_id,
-        database_type=extracted.get("database_type"),
-        database_name=extracted.get("database_name"),
-    )
-
-    # 3. Dense Vector Generation via Cohere
-    embeddings_service = embeddings or CohereEmbeddings(config=resolved_config)
-    texts = [doc.page_content for doc in schema_documents]
-    dense_embeddings = embeddings_service.embed_documents(texts)
-
-    # 4. Qdrant Vector & Native BM25 Inverted Index Storage
-    store = vector_store or QdrantVectorStore(config=resolved_config)
-
-    # Clean old points for this database to guarantee idempotent re-indexing
-    try:
-        store.delete_by_database(database_id=database_id, user_id=user_id)
-    except Exception as del_exc:
-        logger.debug(f"Pre-indexing cleanup notice for {database_id}: {del_exc}")
-
-    # Upsert documents with dense embeddings and full payload
-    point_ids = store.upsert_documents(schema_documents, dense_embeddings)
-
-    return {
-        "success": True,
-        "database_id": database_id,
-        "user_id": user_id,
-        "database_type": extracted.get("database_type"),
-        "database_name": extracted.get("database_name"),
-        "tables_indexed": [t["table_name"] for t in tables_data],
-        "indexed_count": len(schema_documents),
-        "point_ids": point_ids,
-        "message": f"Successfully indexed {len(schema_documents)} table schema documents for database '{database_id}' into Qdrant.",
-    }

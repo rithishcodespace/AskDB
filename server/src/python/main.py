@@ -162,11 +162,12 @@ def handle_request(raw_line: str) -> None:
             return
 
         # 6. AUTOMATED MCP-BASED SCHEMA EXTRACTION & RAG INGESTION
-        if action in ("ingest_schema", "sync_schema"):
+        if action in ("ingest_schema", "sync_schema", "reindex_schema", "reindex_connection"):
             user_id = payload.get("user_id")
             database_id = payload.get("database_id") or payload.get("connection_id")
             schema_name = payload.get("schema_name")
             enrich = bool(payload.get("enrich", False))
+            safe_swap = bool(payload.get("safe_swap", True))
 
             if user_id is None or database_id is None:
                 send_response({
@@ -176,18 +177,154 @@ def handle_request(raw_line: str) -> None:
                 })
                 return
 
-            from rag.schema_ingestion import ingest_database_schema
-            result = ingest_database_schema(
+            from rag.schema_ingestion import reindex_database_schema
+            result = reindex_database_schema(
                 user_id=str(user_id),
                 database_id=str(database_id),
                 schema_name=schema_name,
                 enrich=enrich,
+                safe_swap=safe_swap,
             )
             send_response({
                 "id": req_id,
                 "success": result.get("success", False),
                 "data": result,
                 "error": result.get("error"),
+            })
+            return
+
+        # 7. DELETE USER QDRANT DOCUMENTS (JWT Expiration Lifecycle)
+        if action in ("delete_user_documents", "cleanup_user_documents"):
+            user_id = payload.get("user_id")
+            if not user_id:
+                send_response({
+                    "id": req_id,
+                    "success": False,
+                    "error": "'user_id' is required to delete user documents",
+                })
+                return
+
+            from rag.vector_store import get_vector_store
+            vstore = get_vector_store()
+            vstore.delete_by_user(str(user_id))
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": {"user_id": str(user_id), "deleted": True},
+            })
+            return
+
+        # 8. DISPOSE USER ENGINES (Session Expiration Lifecycle)
+        if action in ("remove_user_engines", "dispose_user"):
+            user_id = payload.get("user_id")
+            if not user_id:
+                send_response({
+                    "id": req_id,
+                    "success": False,
+                    "error": "'user_id' is required to dispose user engines",
+                })
+                return
+
+            disposed_count = engine_manager.remove_user_engines(str(user_id))
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": {"user_id": str(user_id), "disposed_count": disposed_count},
+            })
+            return
+
+        # 9. DELETE CONNECTION DOCUMENTS (Connection Deletion / Reset)
+        if action == "delete_connection_documents":
+            user_id = payload.get("user_id")
+            connection_id = payload.get("connection_id") or payload.get("database_id")
+            if not user_id or not connection_id:
+                send_response({
+                    "id": req_id,
+                    "success": False,
+                    "error": "Both 'user_id' and 'connection_id' are required to delete connection documents",
+                })
+                return
+
+            from rag.vector_store import get_vector_store
+            vstore = get_vector_store()
+            vstore.delete_by_connection(connection_id=str(connection_id), user_id=str(user_id))
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": {"user_id": str(user_id), "connection_id": str(connection_id), "deleted": True},
+            })
+            return
+
+        # 10. COUNT QDRANT DOCUMENTS (Verification / Isolation Testing)
+        if action == "count_documents":
+            from rag.vector_store import get_vector_store
+            vstore = get_vector_store()
+            u_id = payload.get("user_id")
+            c_id = payload.get("connection_id") or payload.get("database_id")
+            ver = payload.get("index_version")
+            cnt = vstore.count_documents(
+                user_id=str(u_id) if u_id is not None else None,
+                connection_id=str(c_id) if c_id is not None else None,
+                index_version=int(ver) if ver is not None else None,
+            )
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": {"count": cnt},
+            })
+            return
+
+        # 11. GET ACTIVE INDEX VERSION
+        if action == "get_active_version":
+            user_id = payload.get("user_id")
+            database_id = payload.get("database_id") or payload.get("connection_id")
+            if not user_id or not database_id:
+                send_response({
+                    "id": req_id,
+                    "success": False,
+                    "error": "Both 'user_id' and 'database_id' are required",
+                })
+                return
+
+            from rag.schema_ingestion import get_active_version
+            ver = get_active_version(str(user_id), str(database_id))
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": {"active_version": ver, "user_id": str(user_id), "database_id": str(database_id)},
+            })
+            return
+
+        # 12. UPSERT TEST DOCUMENTS (Fast seeding without Cohere API calls)
+        if action == "upsert_test_documents":
+            from rag.vector_store import get_vector_store
+            from langchain_core.documents import Document
+            vstore = get_vector_store()
+            raw_docs = payload.get("documents", [])
+            docs = []
+            dummy_emb = []
+            for d in raw_docs:
+                content = d.get("content") or f"CREATE TABLE {d.get('table_name', 'test')};"
+                ver = int(d.get("index_version", 1))
+                doc = Document(
+                    page_content=content,
+                    metadata={
+                        "user_id": str(d.get("user_id")),
+                        "connection_id": str(d.get("connection_id")),
+                        "database_id": str(d.get("connection_id")),
+                        "table_name": d.get("table_name", "test"),
+                        "document_type": d.get("document_type", "table_schema"),
+                        "content": content,
+                        "index_version": ver,
+                    },
+                )
+                docs.append(doc)
+                dummy_emb.append([0.05] * 1024)
+            point_ids = vstore.upsert_documents(docs, dummy_emb)
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": {"count": len(point_ids), "point_ids": point_ids},
             })
             return
 

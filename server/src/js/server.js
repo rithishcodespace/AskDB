@@ -12,6 +12,7 @@ const historyRoutes = require("./routes/historyRoutes");
 const schemaRoutes = require("./routes/schemaRoutes");
 const {pool, connectDb} = require("./configs/database");
 const { pythonWorker } = require("./services/pythonWorker.service");
+const { startSessionCleanupWorker, stopSessionCleanupWorker } = require("./services/sessionCleanup.service");
 const PORT = process.env.PORT || 3000;
 
 app.use(cors({
@@ -81,12 +82,16 @@ connectDb()
         // Start persistent Python SQLAlchemy worker
         pythonWorker.start();
 
+        // Start scheduled background session cleanup worker (every 60 seconds)
+        startSessionCleanupWorker(60000);
+
         const server = app.listen(PORT, () => {
             console.log(`server is running on http://${process.env.HOST}:${PORT}`);
         });
 
         const handleShutdown = () => {
             console.log("Shutting down server...");
+            stopSessionCleanupWorker();
             pythonWorker.stop();
             server.close(() => {
                 pool.end().finally(() => process.exit(0));

@@ -35,6 +35,7 @@ class SchemaChunker:
         database_type: Optional[str] = None,
         database_name: Optional[str] = None,
         relationships: Optional[List[Dict[str, Any]]] = None,
+        index_version: int = 1,
     ) -> Document:
         """Create a semantically dense, markdown-formatted Document chunk for a single table.
 
@@ -132,7 +133,8 @@ class SchemaChunker:
         # Metadata extraction (T3 & Section 6)
         db_id = database_id or connection_id or ""
         conn_id = connection_id or database_id or ""
-        doc_id = f"{db_id or 'default'}:{schema_name or 'public'}:{table_name}"
+        ver_val = int(index_version or 1)
+        doc_id = f"{db_id or 'default'}:{schema_name or 'public'}:{table_name}:v{ver_val}"
         metadata: Dict[str, Any] = {
             "doc_id": doc_id,
             "user_id": user_id or "",
@@ -145,6 +147,7 @@ class SchemaChunker:
             "content": page_content,
             "document_type": "table_schema",
             "chunk_type": "table_schema",
+            "index_version": ver_val,
             "columns": column_names,
             "primary_keys": list(pks),
             "foreign_keys_count": len(fks),
@@ -192,14 +195,18 @@ class SchemaChunker:
         doc_id = f"{connection_id or 'default'}:rel:{source_table}:{target_table}"
         metadata: Dict[str, Any] = {
             "doc_id": doc_id,
+            "user_id": str(user_id or ""),
+            "connection_id": str(connection_id or ""),
+            "database_id": str(connection_id or ""),
+            "table_name": source_table,
+            "document_type": "relationship",
             "chunk_type": "relationship",
             "source_table": source_table,
             "target_table": target_table,
             "join_condition": join_condition,
             "relationship_type": relationship_type,
             "schema_name": schema_name or "public",
-            "connection_id": connection_id or "",
-            "user_id": user_id or "",
+            "content": page_content,
         }
 
         return Document(page_content=page_content, metadata=metadata)
@@ -214,6 +221,7 @@ class SchemaChunker:
         database_type: Optional[str] = None,
         database_name: Optional[str] = None,
         include_separate_relationship_chunks: bool = False,
+        index_version: int = 1,
     ) -> List[Document]:
         """Process structured inspection output for an entire database into LangChain Documents.
 
@@ -262,6 +270,7 @@ class SchemaChunker:
                 database_type=database_type or tbl.get("database_type"),
                 database_name=database_name or tbl.get("database_name"),
                 relationships=tbl_rels,
+                index_version=index_version,
             )
             documents.append(doc)
 
@@ -342,11 +351,14 @@ class SchemaChunker:
             doc_id = f"{connection_id or 'default'}:ddl:{table_name}:{idx}"
             metadata: Dict[str, Any] = {
                 "doc_id": doc_id,
-                "chunk_type": "ddl_statement",
+                "user_id": str(user_id or ""),
+                "connection_id": str(connection_id or ""),
+                "database_id": str(connection_id or ""),
                 "table_name": table_name,
+                "document_type": "ddl_statement",
+                "chunk_type": "ddl_statement",
                 "schema_name": schema_name,
-                "connection_id": connection_id or "",
-                "user_id": user_id or "",
+                "content": clean_chunk,
             }
             documents.append(Document(page_content=clean_chunk, metadata=metadata))
 

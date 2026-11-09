@@ -27,6 +27,24 @@ const requireAuth = async (req, res, next) => {
 
     const decoded = jwt.verify(token, JWT_SECRET);
 
+    // If session is tracked, verify active status in user_sessions
+    if (decoded.sessionId) {
+      const sessRes = await pool.query(
+        "SELECT id, expires_at FROM public.user_sessions WHERE session_id = $1",
+        [decoded.sessionId]
+      );
+      if (sessRes.rows.length === 0 || new Date(sessRes.rows[0].expires_at) <= new Date()) {
+        return res.status(401).json({
+          success: false,
+          message: "Invalid or expired session token."
+        });
+      }
+      pool.query(
+        "UPDATE public.user_sessions SET last_active_at = NOW() WHERE session_id = $1",
+        [decoded.sessionId]
+      ).catch(() => {});
+    }
+
     const result = await pool.query(
       "SELECT id, google_id, email, name, picture FROM public.users WHERE id = $1",
       [decoded.id || decoded.userId]
