@@ -13,6 +13,7 @@ const schemaRoutes = require("./routes/schemaRoutes");
 const {pool, connectDb} = require("./configs/database");
 const { pythonWorker } = require("./services/pythonWorker.service");
 const { startSessionCleanupWorker, stopSessionCleanupWorker } = require("./services/sessionCleanup.service");
+const { startSchemaCronWorker, stopSchemaCronWorker } = require("./services/schemaCron.service");
 const PORT = process.env.PORT || 3000;
 
 app.use(cors({
@@ -86,12 +87,16 @@ connectDb()
         // Start scheduled background session cleanup worker (every 60 seconds)
         startSessionCleanupWorker(60000);
 
+        // Start daily 12:00 schema extraction cron worker
+        startSchemaCronWorker();
+
         const server = app.listen(PORT, () => {
             console.log(`server is running on http://${process.env.HOST}:${PORT}`);
         });
 
         const handleShutdown = () => {
             console.log("Shutting down server...");
+            stopSchemaCronWorker();
             stopSessionCleanupWorker();
             pythonWorker.stop();
             server.close(() => {

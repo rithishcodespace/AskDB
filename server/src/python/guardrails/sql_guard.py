@@ -293,6 +293,9 @@ class SQLGuard:
             raise ValueError(f"Cannot enforce limit on invalid SQL: {validation.message}")
 
         parsed = sqlglot.parse_one(sql.strip().rstrip(";"), read=dialect)
+        if not parsed:
+            raise ValueError("Cannot enforce limit on empty or unparseable SQL.")
+
         limit_node = parsed.find(exp.Limit)
         if limit_node and limit_node.expression:
             try:
@@ -301,6 +304,8 @@ class SQLGuard:
                     limit_node.set("expression", exp.Literal.number(max_limit))
             except Exception:
                 limit_node.set("expression", exp.Literal.number(max_limit))
+        elif isinstance(parsed, exp.Query):
+            parsed = parsed.limit(max_limit)
         else:
             parsed.set("limit", exp.Limit(expression=exp.Literal.number(max_limit)))
 

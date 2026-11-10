@@ -110,5 +110,28 @@ describe("Schema API Tests (Live FastMCP Tools)", () => {
     assert.ok(Array.isArray(body.data.tables));
     assert.ok(Array.isArray(body.data.relationships));
   });
+
+  test("4. Daily 12:00 schema extraction cron worker runs successfully", async () => {
+    const { runDailySchemaExtraction, getMsUntilNext12 } = require("../js/services/schemaCron.service");
+
+    // 1. Verify next 12:00 calculation is positive and <= 24 hours
+    const msUntil12 = getMsUntilNext12();
+    assert.ok(msUntil12 > 0);
+    assert.ok(msUntil12 <= 24 * 60 * 60 * 1000);
+
+    // 2. Call POST /api/schema/cron_trigger to verify endpoint
+    const res = await fetch(`${baseUrl}/api/schema/cron_trigger`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+    });
+
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.success, true);
+    assert.ok(typeof body.processedCount === "number");
+    assert.ok(Array.isArray(body.results));
+  });
 });
 

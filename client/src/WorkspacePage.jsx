@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { clearUser } from './store/authSlice';
 import { setConnectedConnection, clearConnectedConnection } from './store/connectionSlice';
+import { setSchema, clearSchema, setLastCronDate } from './store/schemaSlice';
+import { transformMcpTables, transformMcpRelationships } from './SchemaVisualizer';
 import {
   Menu,
   MessageSquare,
@@ -256,6 +258,106 @@ export default function WorkspacePage({ user, onLogout }) {
     }
   }, [reduxConnectedDb, connections, dispatch]);
 
+  // ---------------------------------------------------------------------------
+  // Daily 12:00 O'Clock Cron Job: Schema Updation for Currently Connected Database
+  // ---------------------------------------------------------------------------
+  const lastCronDate = useSelector((state) => state.schema?.lastCronDate);
+
+  useEffect(() => {
+    let cronTimerId = null;
+    let checkIntervalId = null;
+
+    const runSchemaUpdation = async () => {
+      if (!reduxConnectedDb) return;
+      const connId = reduxConnectedDb.dbId || String(reduxConnectedDb.id).replace(/^conn-/, '');
+      if (!connId) return;
+
+      const now = new Date();
+      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        const uId = activeUser?.id || reduxConnectedDb.userId || reduxConnectedDb.user_id;
+        if (uId) headers['x-user-id'] = String(uId);
+
+        const res = await fetch(`${API_URL}/api/schema/fetch_schema?connectionId=${connId}`, {
+          method: 'GET',
+          headers,
+          credentials: 'include',
+        });
+
+        if (res.ok) {
+          const json = await res.json();
+          const rawTables = json?.data?.tables || json?.tables || [];
+          const rawRels = json?.data?.relationships || json?.relationships || [];
+          const parsedTables = transformMcpTables(rawTables) || [];
+          const parsedRels = transformMcpRelationships(rawRels, parsedTables) || [];
+
+          dispatch(setSchema({
+            connectionId: connId,
+            tables: parsedTables,
+            relationships: parsedRels,
+            rawTables,
+            rawRels,
+          }));
+
+          dispatch(setLastCronDate(todayStr));
+
+          setNotifications(prev => [
+            {
+              id: Date.now(),
+              title: 'Daily Schema Updation (12:00 Cron)',
+              desc: `Live schema for ${reduxConnectedDb.name || 'connected database'} synchronized successfully.`,
+              time: '12:00',
+              unread: true
+            },
+            ...prev
+          ]);
+        }
+      } catch (err) {
+        console.warn('[SchemaCron] Daily 12:00 schema updation notice:', err);
+      }
+    };
+
+    const scheduleNext12OClock = () => {
+      const now = new Date();
+      let next12 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
+      if (now.getTime() >= next12.getTime()) {
+        next12.setDate(next12.getDate() + 1);
+      }
+      const delayMs = next12.getTime() - now.getTime();
+
+      cronTimerId = setTimeout(() => {
+        runSchemaUpdation();
+        scheduleNext12OClock();
+      }, delayMs);
+    };
+
+    // 1. If 12:00 has arrived today and cron has not run yet today, run immediately:
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (now.getHours() >= 12 && lastCronDate !== todayStr && reduxConnectedDb) {
+      runSchemaUpdation();
+    }
+
+    // 2. Schedule next exact 12:00:00 trigger
+    scheduleNext12OClock();
+
+    // 3. Heartbeat check every 60s in case machine wakes from sleep
+    checkIntervalId = setInterval(() => {
+      const current = new Date();
+      const currentTodayStr = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`;
+      if (current.getHours() >= 12 && lastCronDate !== currentTodayStr && reduxConnectedDb) {
+        runSchemaUpdation();
+      }
+    }, 60000);
+
+    return () => {
+      if (cronTimerId) clearTimeout(cronTimerId);
+      if (checkIntervalId) clearInterval(checkIntervalId);
+    };
+  }, [reduxConnectedDb, activeUser, lastCronDate, dispatch]);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedConnection, setSelectedConnection] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(() => {
@@ -494,6 +596,35 @@ export default function WorkspacePage({ user, onLogout }) {
     setConnectedDb(activeData);
     setSelectedConnection(null);
     setShowCreateModal(false);
+
+    // Save db schema into Redux immediately upon connecting so we don't need to fetch it again and again
+    try {
+      const sHeaders = { 'Content-Type': 'application/json' };
+      if (activeUser?.id) sHeaders['x-user-id'] = String(activeUser.id);
+      fetch(`${API_URL}/api/schema/fetch_schema?connectionId=${targetId}`, {
+        method: 'GET',
+        headers: sHeaders,
+        credentials: 'include'
+      })
+        .then(res => res.ok ? res.json() : null)
+        .then(json => {
+          if (json) {
+            const rawTables = json?.data?.tables || json?.tables || [];
+            const rawRels = json?.data?.relationships || json?.relationships || [];
+            const parsedTables = transformMcpTables(rawTables) || [];
+            const parsedRels = transformMcpRelationships(rawRels, parsedTables) || [];
+            dispatch(setSchema({
+              connectionId: targetId,
+              tables: parsedTables,
+              relationships: parsedRels,
+              rawTables,
+              rawRels,
+            }));
+          }
+        })
+        .catch(e => console.warn('Auto-schema fetch notice:', e.message));
+    } catch (_) {}
+
     setNotifications(prev => [
       {
         id: Date.now(),
@@ -522,6 +653,7 @@ export default function WorkspacePage({ user, onLogout }) {
         return;
       }
       if (res.ok) {
+        dispatch(clearSchema(targetId));
         setConnections(prev => prev.filter(c => c.id !== conn.id && c.dbId !== conn.dbId));
         if (connectedDb && (connectedDb.id === conn.id || connectedDb.dbId === conn.dbId || connectedDb.name === conn.name)) {
           setConnectedDb(null);

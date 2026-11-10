@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import {
   Table2,
   Key,
@@ -17,6 +18,7 @@ import {
   Plus
 } from 'lucide-react';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
+import { setSchema } from './store/schemaSlice';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
@@ -177,7 +179,7 @@ const ROW_HEIGHT = 27;
 /**
  * Transforms raw live schema into visual node models.
  */
-function transformMcpTables(rawTables) {
+export function transformMcpTables(rawTables) {
   if (!Array.isArray(rawTables) || rawTables.length === 0) return null;
 
   // Build mapping of table names
@@ -256,7 +258,7 @@ function transformMcpTables(rawTables) {
   });
 }
 
-function transformMcpRelationships(rawRels, parsedTables = []) {
+export function transformMcpRelationships(rawRels, parsedTables = []) {
   const rels = [];
   const relSet = new Set();
 
@@ -346,13 +348,31 @@ function calculateTablePositions(tables) {
 }
 
 export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDatabase }) {
+  const dispatch = useDispatch();
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 
   const [viewMode, setViewMode] = useState('diagram'); // 'diagram' | 'grid'
-  const [liveTables, setLiveTables] = useState(null);
-  const [liveRelationships, setLiveRelationships] = useState(null);
+
+  const connId = connectedDb?.id || connectedDb?.dbId;
+  const cleanConnId = connId ? String(connId).replace(/^conn-/, '') : null;
+
+  // Retrieve cached schema for this connection directly from Redux
+  const reduxCachedSchema = useSelector((state) =>
+    cleanConnId ? state.schema?.byConnectionId?.[cleanConnId] : null
+  );
+
+  const [liveTables, setLiveTables] = useState(() => reduxCachedSchema?.tables || null);
+  const [liveRelationships, setLiveRelationships] = useState(() => reduxCachedSchema?.relationships || null);
+
+  // Sync liveTables and liveRelationships whenever reduxCachedSchema updates
+  useEffect(() => {
+    if (reduxCachedSchema && Array.isArray(reduxCachedSchema.tables) && reduxCachedSchema.tables.length > 0) {
+      setLiveTables(reduxCachedSchema.tables);
+      setLiveRelationships(reduxCachedSchema.relationships || []);
+    }
+  }, [reduxCachedSchema]);
 
   // Active tables & relationships: strictly live extracted schema when connected to a database
   const displayTables = connectedDb ? (liveTables || []) : SCHEMA_TABLES;
@@ -390,7 +410,7 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
     }
   }, [displayTables]);
 
-  // Fetch live schema when connected to a database
+  // Fetch live schema when connected to a database (ONLY if not already cached in Redux!)
   useEffect(() => {
     if (!connectedDb) {
       setLiveTables(null);
@@ -398,8 +418,10 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
       return;
     }
 
-    const connId = connectedDb.id || connectedDb.dbId;
-    const cleanConnId = connId ? String(connId).replace(/^conn-/, '') : null;
+    // If already cached in Redux, no need to fetch it again and again!
+    if (reduxCachedSchema && Array.isArray(reduxCachedSchema.tables) && reduxCachedSchema.tables.length > 0) {
+      return;
+    }
 
     let isMounted = true;
 
@@ -430,6 +452,19 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
           setLiveTables(parsedTables);
           setLiveRelationships(parsedRels);
           setPositions(calculateTablePositions(parsedTables));
+
+          // Save in Redux so we don't need to fetch it again and again
+          if (cleanConnId) {
+            dispatch(
+              setSchema({
+                connectionId: cleanConnId,
+                tables: parsedTables,
+                relationships: parsedRels,
+                rawTables,
+                rawRels,
+              })
+            );
+          }
         } else if (isMounted) {
           setLiveTables([]);
           setLiveRelationships([]);
@@ -447,7 +482,7 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
     return () => {
       isMounted = false;
     };
-  }, [connectedDb, activeUser]);
+  }, [connectedDb, cleanConnId, activeUser, reduxCachedSchema, dispatch]);
 
   // Reset to auto layout
   const handleAutoLayout = () => {

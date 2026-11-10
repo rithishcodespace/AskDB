@@ -11,6 +11,7 @@ import {
 } from 'redux-persist';
 import authReducer from './authSlice';
 import connectionReducer from './connectionSlice';
+import schemaReducer from './schemaSlice';
 
 // Robust cross-platform web storage engine compatible with Vite ESM & CommonJS
 const createStorage = () => {
@@ -35,12 +36,13 @@ const persistConfig = {
   key: 'root',
   version: 1,
   storage,
-  whitelist: ['auth', 'connection']
+  whitelist: ['auth', 'connection', 'schema']
 };
 
 const appReducer = combineReducers({
   auth: authReducer,
-  connection: connectionReducer
+  connection: connectionReducer,
+  schema: schemaReducer
 });
 
 // Root reducer with support for global reset on logout / purge
