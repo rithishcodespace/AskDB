@@ -42,6 +42,7 @@ import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
 import SchemaVisualizer from './SchemaVisualizer';
 import QueryChart from './components/visualization/QueryChart';
+import ResponseRenderer from './components/chat/ResponseRenderer';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 
 // Stylized AskDB C-Ring Gradient Logo matching Landing Page & Auth Page
@@ -1153,6 +1154,7 @@ export default function WorkspacePage({ user, onLogout }) {
     let latency = '14ms';
     let textResult = null;
     let vizConfig = null;
+    let isBlocked = false;
 
     try {
       const headers = { 'Content-Type': 'application/json' };
@@ -1179,22 +1181,30 @@ export default function WorkspacePage({ user, onLogout }) {
           if (Array.isArray(json.data.rows)) rows = json.data.rows;
           if (json.data.textResult || json.data.text_result) {
             textResult = json.data.textResult || json.data.text_result;
-          } else if (typeof json.data.text === 'string') {
-            textResult = json.data.text;
-          } else if (typeof json.data.response === 'string') {
-            textResult = json.data.response;
-          } else if (typeof json.data.message === 'string') {
-            textResult = json.data.message;
           } else if (typeof json.data.answer === 'string') {
             textResult = json.data.answer;
+          } else if (typeof json.data.response === 'string') {
+            textResult = json.data.response;
+          } else if (typeof json.data.text === 'string') {
+            textResult = json.data.text;
+          } else if (typeof json.data.message === 'string') {
+            textResult = json.data.message;
+          } else if (typeof json.data.schema_context === 'string') {
+            textResult = json.data.schema_context;
           } else if (typeof json.data.rows === 'string') {
             textResult = json.data.rows;
           }
           if (json.data.visualization) vizConfig = json.data.visualization;
           if (json.data.executionTimeMs) latency = `${json.data.executionTimeMs}ms`;
+
+          // If no tabular rows or sql were returned, ensure textResult is never null
+          if (!sql && (!cols || cols.length === 0) && (!rows || rows.length === 0) && !textResult) {
+            textResult = json.data.schema_context || 'Query processed successfully.';
+          }
         }
       } else {
         const errorJson = await res.json().catch(() => ({}));
+        isBlocked = Boolean(errorJson.blocked);
         if (errorJson.blocked || res.status === 400) {
           sql = null;
           cols = [];
@@ -1224,6 +1234,7 @@ export default function WorkspacePage({ user, onLogout }) {
               rows,
               textResult,
               visualization: vizConfig,
+              isBlocked,
             }
           : item
       )
@@ -1682,7 +1693,7 @@ export default function WorkspacePage({ user, onLogout }) {
                         <DbDiscsIcon size={16} />
                       </div>
 
-                      <div className="flex-1 space-y-3">
+                      <div className="flex-1 min-w-0 space-y-3">
                         {item.isLoading ? (
                           /* ChatGPT-style Thinking & Generation Wait Animation */
                           <div className="rounded-2xl border border-purple-100/90 bg-gradient-to-r from-purple-50/70 via-slate-50/40 to-purple-50/30 p-4 shadow-2xs space-y-3 transition-all animate-in fade-in duration-300">
@@ -1713,279 +1724,14 @@ export default function WorkspacePage({ user, onLogout }) {
                             </div>
                           </div>
                         ) : (
-                          <>
-                            {/* Header Row: Title & Action Button */}
-                            {getViewMode(item.id) === 'result' ? (
-                          <div className="flex items-center justify-between gap-3">
-                            <p className="text-[13.5px] font-semibold text-slate-800">
-                              Here's the result:
-                            </p>
-
-                            {/* Button to replace result with SQL Query */}
-                            {item.sql && (
-                              <button
-                                type="button"
-                                onClick={() => toggleViewMode(item.id)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50/90 hover:bg-purple-100 text-purple-700 px-3 py-1.5 text-[12px] font-semibold transition-all shadow-2xs cursor-pointer active:scale-95"
-                                title="Replace result view with generated SQL query"
-                              >
-                                <Code2 size={13} className="text-purple-600" />
-                                <span>View SQL Query</span>
-                                <span className="rounded bg-purple-200/60 px-1.5 py-0.2 font-mono text-[10.5px] text-purple-800 font-medium">
-                                  {item.time || '14ms'}
-                                </span>
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-2">
-                              <p className="text-[13.5px] font-semibold text-slate-800">
-                                Generated SQL Query:
-                              </p>
-                              <span className="rounded-full bg-purple-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-purple-700">
-                                {item.time || '14ms'}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              {/* Copy SQL Button */}
-                              <button
-                                type="button"
-                                onClick={() => handleCopy(item.id, item.sql)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-2.5 py-1.5 text-[11.5px] font-semibold transition-all shadow-2xs cursor-pointer active:scale-95"
-                                title="Copy SQL"
-                              >
-                                {copiedId === item.id ? (
-                                  <>
-                                    <CheckCheck size={12} className="text-emerald-500" />
-                                    <span className="text-emerald-600">Copied</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy size={12} />
-                                    <span>Copy SQL</span>
-                                  </>
-                                )}
-                              </button>
-
-                              {/* Button to switch back to Result */}
-                              <button
-                                type="button"
-                                onClick={() => toggleViewMode(item.id)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-purple-700 px-3 py-1.5 text-[12px] font-semibold transition-all shadow-2xs cursor-pointer active:scale-95"
-                                title="Switch back to result"
-                              >
-                                <Table2 size={13} className="text-purple-600" />
-                                <span>View Result</span>
-                              </button>
-                            </div>
-                          </div>
+                          <ResponseRenderer
+                            item={item}
+                            copiedSqlId={copiedId}
+                            copiedTextId={copiedResultId}
+                            onCopySql={(id, sqlText) => handleCopy(id, sqlText)}
+                            onCopyText={(id, text) => handleCopyResultText(id, text)}
+                          />
                         )}
-
-                        {/* CONTENT: Either Result (Table or Text) OR SQL Query (replaces result) */}
-                        {getViewMode(item.id) === 'result' ? (
-                          (() => {
-                            const hasColumns = Array.isArray(item.columns) && item.columns.length > 0;
-                            const hasRows = Array.isArray(item.rows) && item.rows.length > 0;
-                            const isTable = hasColumns && hasRows;
-                            const textContent = item.textResult || item.text_result || item.text || item.response || item.answer || (typeof item.rows === 'string' ? item.rows : null);
-
-                            if (isTable) {
-                              const pageSize = 8;
-                              const currentPage = getPage(item.id);
-                              const totalRows = item.rows.length;
-                              const totalPages = Math.ceil(totalRows / pageSize);
-                              const startIdx = (currentPage - 1) * pageSize;
-                              const endIdx = Math.min(startIdx + pageSize, totalRows);
-                              const paginatedRows = item.rows.slice(startIdx, endIdx);
-
-                              return (
-                                <div className="space-y-3.5">
-                                  {/* AI-Generated Natural Language Explanation */}
-                                  {textContent && typeof textContent === 'string' && textContent.trim() && (
-                                    <div className="rounded-xl border border-purple-100 bg-[#fbfaff] p-3.5 text-[13px] text-slate-800 leading-relaxed font-sans shadow-2xs">
-                                      <div className="whitespace-pre-wrap">{textContent}</div>
-                                    </div>
-                                  )}
-
-                                  {/* Dynamic Apache ECharts Visualization */}
-                                  {item.visualization && item.visualization.enabled && (
-                                    <QueryChart
-                                      data={{ columns: item.columns, rows: item.rows }}
-                                      spec={item.visualization}
-                                    />
-                                  )}
-
-                                  {/* Tabular SQL Results */}
-                                  <div className="space-y-1.5">
-                                    <div className="w-full overflow-x-auto rounded-xl border border-slate-200/80 bg-white shadow-2xs transition-all">
-                                      <table className="min-w-full text-left text-[13px] border-collapse">
-                                      <thead className="border-b border-slate-100 bg-[#f8fafc] text-[12px] font-bold text-slate-700">
-                                        <tr>
-                                          {item.columns.map((col, idx) => (
-                                            <th key={idx} className="px-4 py-3 capitalize whitespace-nowrap border-r border-slate-100 last:border-r-0 select-text">
-                                              {col.replace(/_/g, ' ')}
-                                            </th>
-                                          ))}
-                                        </tr>
-                                      </thead>
-                                      <tbody className="divide-y divide-slate-100 text-slate-800">
-                                        {paginatedRows.map((row, rIdx) => (
-                                          <tr key={rIdx} className="hover:bg-slate-50/60 transition-colors">
-                                            {row.map((cell, cIdx) => (
-                                              <td
-                                                key={cIdx}
-                                                className="px-4 py-3 font-medium whitespace-nowrap max-w-[320px] truncate border-r border-slate-50 last:border-r-0 select-text"
-                                                title={cell !== null && cell !== undefined ? String(cell) : ''}
-                                              >
-                                                {cell !== null && cell !== undefined ? String(cell) : <span className="text-slate-400 italic">NULL</span>}
-                                              </td>
-                                            ))}
-                                          </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
-
-                                    {/* Pagination footer bar */}
-                                    {totalRows > pageSize && (
-                                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-[#f8fafc]/80 px-4 py-2.5 text-[12px] text-slate-500">
-                                        <div>
-                                          Showing <span className="font-bold text-slate-700">{startIdx + 1}</span> to <span className="font-bold text-slate-700">{endIdx}</span> of <span className="font-bold text-slate-700">{totalRows}</span> results
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                          <button
-                                            type="button"
-                                            disabled={currentPage <= 1}
-                                            onClick={() => setPage(item.id, currentPage - 1)}
-                                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-2xs transition-all active:scale-95"
-                                          >
-                                            <ChevronLeft size={13} />
-                                            <span>Previous</span>
-                                          </button>
-
-                                          <div className="flex items-center gap-1">
-                                            {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                                              <button
-                                                key={pageNum}
-                                                type="button"
-                                                onClick={() => setPage(item.id, pageNum)}
-                                                className={`h-7 min-w-[28px] px-2 rounded-lg text-[11.5px] font-bold transition-all cursor-pointer ${
-                                                  pageNum === currentPage
-                                                    ? 'bg-purple-600 text-white shadow-2xs'
-                                                    : 'text-slate-600 hover:bg-slate-200/60'
-                                                }`}
-                                              >
-                                                {pageNum}
-                                              </button>
-                                            ))}
-                                          </div>
-
-                                          <button
-                                            type="button"
-                                            disabled={currentPage >= totalPages}
-                                            onClick={() => setPage(item.id, currentPage + 1)}
-                                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-2xs transition-all active:scale-95"
-                                          >
-                                            <span>Next</span>
-                                            <ChevronRight size={13} />
-                                          </button>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                  {item.columns.length > 5 && (
-                                    <p className="text-[11px] text-slate-400 px-1">
-                                      Scroll horizontally to view all {item.columns.length} columns.
-                                    </p>
-                                  )}
-                                  </div>
-                                </div>
-                              );
-                            } else if (textContent) {
-                              /* Clean Text Result View */
-                              return (
-                                <div className="rounded-xl border border-purple-100 bg-[#fbfaff] p-4 text-[13px] text-slate-800 shadow-2xs leading-relaxed select-text">
-                                  <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-purple-100/60">
-                                    <span className="font-mono text-[11px] font-bold text-purple-700 flex items-center gap-1.5">
-                                      <FileText size={12} className="text-purple-600" />
-                                      <span>Response</span>
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyResultText(item.id, textContent)}
-                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-purple-700 px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-50 transition-colors cursor-pointer shadow-2xs"
-                                      title="Copy Output"
-                                    >
-                                      {copiedResultId === item.id ? (
-                                        <>
-                                          <CheckCheck size={11} className="text-emerald-500" />
-                                          <span className="text-emerald-600">Copied</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Copy size={11} />
-                                          <span>Copy</span>
-                                        </>
-                                      )}
-                                    </button>
-                                  </div>
-                                  <div className="whitespace-pre-wrap leading-relaxed text-slate-800 font-sans text-[13px]">
-                                    {textContent}
-                                  </div>
-                                </div>
-                              );
-                            } else {
-                              return (
-                                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-4 text-center text-[12px] text-slate-500">
-                                  No records or text response returned.
-                                </div>
-                              );
-                            }
-                          })()
-                        ) : (
-                          /* SQL Query Card that REPLACES the result table */
-                          <div className="overflow-hidden rounded-xl border border-purple-200/80 bg-[#fbfaff] shadow-2xs transition-all">
-                            <div className="flex items-center justify-between border-b border-purple-100 bg-purple-50/60 px-4 py-2.5">
-                              <span className="font-mono text-[11.5px] font-bold text-purple-700 flex items-center gap-1.5">
-                                <span className="font-mono text-[11px]">&lt;/&gt;</span>
-                                <span>Validated SQL Statement</span>
-                                <span className="font-sans text-[10.5px] font-normal text-slate-400">({item.time})</span>
-                              </span>
-                              <span className="text-[11px] font-medium text-emerald-600 flex items-center gap-1">
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-                                Syntax verified
-                              </span>
-                            </div>
-
-                            <div className="flex p-4 font-mono text-[12px] leading-relaxed text-slate-800 overflow-x-auto max-h-[420px] overflow-y-auto">
-                              {/* Line numbers */}
-                              <div className="select-none pr-4 text-right text-purple-300 font-mono text-[12px] border-r border-purple-100/70 leading-relaxed shrink-0">
-                                {item.sql.split('\n').map((_, i) => (
-                                  <div key={i}>{i + 1}</div>
-                                ))}
-                              </div>
-                              {/* SQL Statement */}
-                              <pre className="pl-4 m-0 overflow-x-auto font-mono text-[12.5px] leading-relaxed text-purple-950 whitespace-pre">
-                                <code>{item.sql}</code>
-                              </pre>
-                            </div>
-
-                            <div className="flex items-center justify-between border-t border-purple-100 bg-purple-50/30 px-4 py-2.5 text-[12px] text-slate-500">
-                              <span>Ready to run in PostgreSQL, MySQL, or SQLite</span>
-                              <button
-                                type="button"
-                                onClick={() => toggleViewMode(item.id)}
-                                className="text-purple-700 hover:text-purple-900 font-semibold cursor-pointer hover:underline flex items-center gap-1"
-                              >
-                                <Table2 size={13} />
-                                <span>Switch back to result →</span>
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                        </>
-                      )}
                       </div>
                     </div>
 
