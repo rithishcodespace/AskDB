@@ -7,5 +7,9 @@ const { optionalAuth } = require("../middlewares/authMiddleware");
 router.post("/fetch_schema", optionalAuth, fetchSchema);
 router.get("/fetch_schema", optionalAuth, fetchSchema);
 
+// Additional friendly routes: GET /api/schema and GET /api/schema/:connectionId
+router.get("/", optionalAuth, fetchSchema);
+router.get("/:connectionId", optionalAuth, fetchSchema);
+
 module.exports = router;
 

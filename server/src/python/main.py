@@ -9,6 +9,8 @@ import json
 import os
 import signal
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Optional
 
 # Ensure current directory (src/python) is in sys.path
@@ -19,6 +21,8 @@ if CURRENT_DIR not in sys.path:
 from database_engine.connection_tester import ConnectionTester
 from database_engine.engine_manager import engine_manager
 
+_STDOUT_LOCK = threading.Lock()
+
 
 def log(msg: str) -> None:
     """Write diagnostic logs exclusively to stderr."""
@@ -27,11 +31,12 @@ def log(msg: str) -> None:
 
 
 def send_response(response: Dict[str, Any]) -> None:
-    """Send JSON response to stdout as a single line, followed by flush."""
+    """Send JSON response to stdout as a single line, protected by lock."""
     try:
         serialized = json.dumps(response, separators=(",", ":"))
-        sys.stdout.write(serialized + "\n")
-        sys.stdout.flush()
+        with _STDOUT_LOCK:
+            sys.stdout.write(serialized + "\n")
+            sys.stdout.flush()
     except Exception as e:
         log(f"Failed to serialize response: {e}")
 
@@ -184,6 +189,36 @@ def handle_request(raw_line: str) -> None:
                 schema_name=schema_name,
                 enrich=enrich,
                 safe_swap=safe_swap,
+            )
+            send_response({
+                "id": req_id,
+                "success": result.get("success", False),
+                "data": result,
+                "error": result.get("error"),
+            })
+            return
+
+        # 6b. LIVE MCP-BASED SCHEMA EXTRACTION (Inspection via MCP tools)
+        if action in ("extract_schema", "fetch_schema", "get_schema", "get_live_schema"):
+            user_id = payload.get("user_id")
+            database_id = payload.get("database_id") or payload.get("connection_id")
+            schema_name = payload.get("schema_name")
+            enrich = bool(payload.get("enrich", False))
+
+            if user_id is None or database_id is None:
+                send_response({
+                    "id": req_id,
+                    "success": False,
+                    "error": "Both 'user_id' and 'database_id' are required for schema extraction",
+                })
+                return
+
+            from rag.schema_ingestion import extract_schema_with_mcp
+            result = extract_schema_with_mcp(
+                user_id=str(user_id),
+                database_id=str(database_id),
+                schema_name=schema_name,
+                enrich=enrich,
             )
             send_response({
                 "id": req_id,
@@ -394,10 +429,13 @@ def handle_request(raw_line: str) -> None:
 
 
 def main() -> None:
-    """Main loop for persistent worker."""
+    """Main loop for persistent worker with thread pool concurrency."""
+    executor = ThreadPoolExecutor(max_workers=16, thread_name_prefix="AskDBWorker")
+
     def on_exit(signum, frame):
         log(f"Worker shutting down on signal {signum}...")
         try:
+            executor.shutdown(wait=False, cancel_futures=True)
             count = engine_manager.dispose_all()
             log(f"Disposed {count} engines cleanly.")
         except Exception as e:
@@ -407,17 +445,23 @@ def main() -> None:
     signal.signal(signal.SIGINT, on_exit)
     signal.signal(signal.SIGTERM, on_exit)
 
-    log(f"Python SQLAlchemy worker started (PID {os.getpid()})")
+    log(f"Python SQLAlchemy worker started (PID {os.getpid()}) with concurrent ThreadPool")
 
-    # Read lines continuously from stdin
+    # Read lines continuously from stdin and process concurrently
     try:
         for line in sys.stdin:
-            handle_request(line)
+            if not line:
+                break
+            executor.submit(handle_request, line)
     except KeyboardInterrupt:
         pass
     except Exception as e:
         log(f"Worker stdin loop fatal exception: {e}")
     finally:
+        try:
+            executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
         engine_manager.dispose_all()
         log("Worker terminated.")
 

@@ -217,19 +217,9 @@ export default function WorkspacePage({ user, onLogout }) {
     }
   };
 
-  useEffect(() => {
-    if (!reduxConnectedDb && window.location.hash.includes('connected=true')) {
-      dispatch(setConnectedConnection({
-        id: 'conn-1',
-        dbId: 1,
-        name: 'company_db',
-        type: 'PostgreSQL',
-        host: 'db.askdb.internal:5432',
-        tables: 14,
-        rows: '42,850'
-      }));
-    }
-  }, [reduxConnectedDb, dispatch]);
+  // Connections List State (Loaded dynamically from GET /api/connections/my_connections - NO static data)
+  const [connections, setConnections] = useState([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(false);
 
   // Notifications State
   const [notifications, setNotifications] = useState([
@@ -249,9 +239,22 @@ export default function WorkspacePage({ user, onLogout }) {
     }
   ]);
 
-  // Connections List State (Loaded dynamically from GET /api/connections/my_connections - NO static data)
-  const [connections, setConnections] = useState([]);
-  const [connectionsLoading, setConnectionsLoading] = useState(false);
+  useEffect(() => {
+    if (connections && connections.length > 0) {
+      const isDummy = reduxConnectedDb && (
+        String(reduxConnectedDb.host || '').includes('example.com') ||
+        String(reduxConnectedDb.host || '').includes('askdb.internal') ||
+        reduxConnectedDb.id === 'conn-1'
+      );
+      if ((!reduxConnectedDb && window.location.hash.includes('connected=true')) || isDummy) {
+        // Prefer real active user database connection over any demo/unreachable hosts
+        const validConn = connections.find(c => c.host && !c.host.includes('example.com') && !c.host.includes('askdb.internal')) || connections[0];
+        if (validConn) {
+          dispatch(setConnectedConnection(validConn));
+        }
+      }
+    }
+  }, [reduxConnectedDb, connections, dispatch]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedConnection, setSelectedConnection] = useState(null);
@@ -1030,13 +1033,15 @@ export default function WorkspacePage({ user, onLogout }) {
     let textResult = null;
 
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
       const res = await fetch(`${API_URL}/api/chat/query`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         credentials: 'include',
         body: JSON.stringify({
           prompt: text,
-          connectionId: connectedDb?.id || null
+          connectionId: connectedDb?.id || connectedDb?.dbId || null
         })
       });
       if (res.status === 401) {
@@ -2512,7 +2517,8 @@ export default function WorkspacePage({ user, onLogout }) {
           {/* -------------------------------------------------------- */}
           {activeTab === 'schema' && (
             <SchemaVisualizer 
-              connectedDb={connectedDb} 
+              connectedDb={connectedDb}
+              activeUser={activeUser}
               onConnectDatabase={() => setActiveTab('connections')}
             />
           )}

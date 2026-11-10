@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+
 export const SCHEMA_TABLES = [
   {
     id: 'query_history',
@@ -172,17 +174,191 @@ const CARD_WIDTH = 250;
 const HEADER_HEIGHT = 44;
 const ROW_HEIGHT = 27;
 
-export default function SchemaVisualizer({ connectedDb, onConnectDatabase }) {
-  const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+/**
+ * Transforms raw live schema into visual node models.
+ */
+function transformMcpTables(rawTables) {
+  if (!Array.isArray(rawTables) || rawTables.length === 0) return null;
+
+  // Build mapping of table names
+  const allTableNames = rawTables.map((t) => t.table_name || t.name || t.id || '');
+
+  return rawTables.map((tbl, index) => {
+    const tableName = tbl.table_name || tbl.name || tbl.id || `table_${index + 1}`;
+
+    const fks = Array.isArray(tbl.foreign_keys) ? tbl.foreign_keys : [];
+    const fkLookup = {};
+    fks.forEach((fk) => {
+      const fromCols = fk.constrained_columns || [];
+      const toTable = fk.referred_table;
+      const toCols = fk.referred_columns || [];
+      fromCols.forEach((fc, idx) => {
+        fkLookup[fc] = `${toTable}.${toCols[idx] || 'id'}`;
+      });
+    });
+
+    const pks = new Set(
+      Array.isArray(tbl.primary_keys)
+        ? tbl.primary_keys
+        : (tbl.primary_key
+            ? (Array.isArray(tbl.primary_key) ? tbl.primary_key : [tbl.primary_key])
+            : [])
+    );
+
+    const rawCols = Array.isArray(tbl.columns) ? tbl.columns : [];
+
+    // Infer foreign keys if not explicit in DDL
+    rawCols.forEach((c) => {
+      const colName = typeof c === 'string' ? c : (c.name || '');
+      if (!fkLookup[colName] && colName.endsWith('_id') && colName !== 'id') {
+        const prefix = colName.replace(/_id$/, '');
+        const matchedTbl = allTableNames.find(
+          (tn) =>
+            tn !== tableName &&
+            (tn.toLowerCase() === prefix.toLowerCase() ||
+              tn.toLowerCase() === `${prefix.toLowerCase()}s` ||
+              tn.toLowerCase() === `${prefix.toLowerCase()}es` ||
+              tn.toLowerCase().endsWith(prefix.toLowerCase()))
+        );
+        if (matchedTbl) {
+          fkLookup[colName] = `${matchedTbl}.${colName}`;
+        }
+      }
+    });
+
+    const visualColumns = rawCols.map((c) => {
+      const colName = typeof c === 'string' ? c : (c.name || 'column');
+      const isPk = Boolean(c.primary_key || c.isPk || pks.has(colName));
+      const isFk = Boolean(c.isFk || fkLookup[colName]);
+      const fkRef = c.fkRef || fkLookup[colName] || null;
+      return {
+        name: colName,
+        type: (c.type || 'varchar').toLowerCase(),
+        isPk,
+        isFk,
+        fkRef,
+        isNullable: c.nullable !== false && !c.isPk,
+        isUnique: Boolean(c.unique || c.isUnique),
+      };
+    });
+
+    const rowCount = tbl.table_stats?.row_count;
+    const rowsStr = rowCount !== null && rowCount !== undefined
+      ? `${Number(rowCount).toLocaleString()} rows`
+      : `${visualColumns.length} columns`;
+
+    return {
+      id: tableName,
+      name: tableName,
+      rows: rowsStr,
+      columns: visualColumns,
+    };
+  });
+}
+
+function transformMcpRelationships(rawRels, parsedTables = []) {
+  const rels = [];
+  const relSet = new Set();
+
+  if (Array.isArray(rawRels)) {
+    rawRels.forEach((rel, index) => {
+      const fromTable = rel.source_table || rel.from_table || rel.table || '';
+      const toTable = rel.target_table || rel.to_table || rel.referred_table || '';
+      const fromCols = rel.from_columns || rel.constrained_columns || [];
+      const toCols = rel.to_columns || rel.referred_columns || [];
+
+      if (fromTable && toTable) {
+        const fromCol = fromCols[0] || 'id';
+        const toCol = toCols[0] || 'id';
+        const key = `${fromTable}:${fromCol}->${toTable}:${toCol}`;
+        if (!relSet.has(key)) {
+          relSet.add(key);
+          rels.push({
+            id: `rel-live-${index + 1}`,
+            fromTable,
+            fromCol,
+            toTable,
+            toCol,
+          });
+        }
+      }
+    });
+  }
+
+  // Also extract relationships directly from parsedTables (handles explicit FKs and inferred FKs)
+  if (Array.isArray(parsedTables)) {
+    parsedTables.forEach((tbl) => {
+      (tbl.columns || []).forEach((col) => {
+        if (col.isFk && col.fkRef) {
+          const [targetTbl, targetCol] = col.fkRef.split('.');
+          if (targetTbl) {
+            const key = `${tbl.name}:${col.name}->${targetTbl}:${targetCol || 'id'}`;
+            if (!relSet.has(key)) {
+              relSet.add(key);
+              rels.push({
+                id: `rel-fk-${rels.length + 1}`,
+                fromTable: tbl.name,
+                fromCol: col.name,
+                toTable: targetTbl,
+                toCol: targetCol || 'id',
+              });
+            }
+          }
+        }
+      });
+    });
+  }
+
+  return rels;
+}
+
+/**
+ * Calculates a clean 3-column waterfall layout where cards never overlap.
+ */
+function calculateTablePositions(tables) {
+  const layout = {};
+  if (!Array.isArray(tables) || tables.length === 0) return layout;
+
+  const COLUMNS = 3;
+  const HORIZONTAL_SPACING = 350;
+  const START_X = 30;
+  const START_Y = 30;
+  const colBottoms = [START_Y, START_Y, START_Y];
+
+  tables.forEach((tbl) => {
+    let targetCol = 0;
+    for (let c = 1; c < COLUMNS; c++) {
+      if (colBottoms[c] < colBottoms[targetCol]) {
+        targetCol = c;
+      }
+    }
+
+    const x = START_X + targetCol * HORIZONTAL_SPACING;
+    const y = colBottoms[targetCol];
+    layout[tbl.id] = { x, y };
+
+    const colCount = tbl.columns?.length || 4;
+    const cardHeight = HEADER_HEIGHT + colCount * ROW_HEIGHT + 36;
+    colBottoms[targetCol] += cardHeight;
+  });
+
+  return layout;
+}
+
+export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDatabase }) {
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 
   const [viewMode, setViewMode] = useState('diagram'); // 'diagram' | 'grid'
-  const [positions, setPositions] = useState(() => {
-    const initial = {};
-    SCHEMA_TABLES.forEach(t => {
-      initial[t.id] = { ...t.defaultPos };
-    });
-    return initial;
-  });
+  const [liveTables, setLiveTables] = useState(null);
+  const [liveRelationships, setLiveRelationships] = useState(null);
+
+  // Active tables & relationships: strictly live extracted schema when connected to a database
+  const displayTables = connectedDb ? (liveTables || []) : SCHEMA_TABLES;
+  const displayRelationships = connectedDb ? (liveRelationships || []) : SCHEMA_RELATIONSHIPS;
+
+  const [positions, setPositions] = useState(() => calculateTablePositions(SCHEMA_TABLES));
 
   const [hoveredTable, setHoveredTable] = useState(null);
   const [hoveredRel, setHoveredRel] = useState(null);
@@ -200,20 +376,89 @@ export default function SchemaVisualizer({ connectedDb, onConnectDatabase }) {
 
   const containerRef = useRef(null);
 
+  // Update layout positions cleanly when display tables change
+  useEffect(() => {
+    if (displayTables && displayTables.length > 0) {
+      setPositions((prev) => {
+        const currentIds = Object.keys(prev);
+        const hasAll = displayTables.every((t) => currentIds.includes(t.id));
+        if (!hasAll || currentIds.length !== displayTables.length) {
+          return calculateTablePositions(displayTables);
+        }
+        return prev;
+      });
+    }
+  }, [displayTables]);
+
+  // Fetch live schema when connected to a database
+  useEffect(() => {
+    if (!connectedDb) {
+      setLiveTables(null);
+      setLiveRelationships(null);
+      return;
+    }
+
+    const connId = connectedDb.id || connectedDb.dbId;
+    const cleanConnId = connId ? String(connId).replace(/^conn-/, '') : null;
+
+    let isMounted = true;
+
+    async function loadSchema() {
+      try {
+        const url = cleanConnId
+          ? `${API_URL}/api/schema/fetch_schema?connectionId=${cleanConnId}`
+          : `${API_URL}/api/schema/fetch_schema`;
+
+        const headers = { 'Content-Type': 'application/json' };
+        const uId = activeUser?.id || connectedDb.userId || connectedDb.user_id;
+        if (uId) headers['x-user-id'] = String(uId);
+
+        const res = await fetch(url, {
+          method: 'GET',
+          credentials: 'include',
+          headers,
+        });
+
+        if (res.ok && isMounted) {
+          const json = await res.json();
+          const rawTables = json?.data?.tables || json?.tables || [];
+          const rawRels = json?.data?.relationships || json?.relationships || [];
+
+          const parsedTables = transformMcpTables(rawTables) || [];
+          const parsedRels = transformMcpRelationships(rawRels, parsedTables) || [];
+
+          setLiveTables(parsedTables);
+          setLiveRelationships(parsedRels);
+          setPositions(calculateTablePositions(parsedTables));
+        } else if (isMounted) {
+          setLiveTables([]);
+          setLiveRelationships([]);
+        }
+      } catch (_) {
+        if (isMounted) {
+          setLiveTables([]);
+          setLiveRelationships([]);
+        }
+      }
+    }
+
+    loadSchema();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [connectedDb, activeUser]);
+
   // Reset to auto layout
   const handleAutoLayout = () => {
-    const reset = {};
-    SCHEMA_TABLES.forEach(t => {
-      reset[t.id] = { ...t.defaultPos };
-    });
-    setPositions(reset);
+    setPositions(calculateTablePositions(displayTables));
     setPan({ x: 40, y: 20 });
     setZoom(1);
   };
 
   // Zoom helpers
-  const handleZoomIn = () => setZoom(z => Math.min(1.8, +(z + 0.15).toFixed(2)));
-  const handleZoomOut = () => setZoom(z => Math.max(0.45, +(z - 0.15).toFixed(2)));
+  const handleZoomIn = () => setZoom((z) => Math.min(1.8, +(z + 0.15).toFixed(2)));
+  const handleZoomOut = () => setZoom((z) => Math.max(0.45, +(z - 0.15).toFixed(2)));
   const handleResetZoom = () => {
     setZoom(1);
     setPan({ x: 40, y: 20 });
@@ -221,7 +466,26 @@ export default function SchemaVisualizer({ connectedDb, onConnectDatabase }) {
 
   // Copy Schema SQL
   const handleCopySql = () => {
-    const sql = `-- AskDB Database Schema
+    let sql = '';
+    if (displayTables && displayTables.length > 0) {
+      sql = displayTables
+        .map((t) => {
+          const cols = t.columns
+            .map((c) => {
+              let line = `  ${c.name} ${c.type.toUpperCase()}`;
+              if (c.isPk) line += ' PRIMARY KEY';
+              if (!c.isNullable && !c.isPk) line += ' NOT NULL';
+              if (c.isFk && c.fkRef) line += ` REFERENCES ${c.fkRef}`;
+              return line;
+            })
+            .join(',\n');
+          return `CREATE TABLE ${t.name} (\n${cols}\n);`;
+        })
+        .join('\n\n');
+    }
+
+    if (!sql) {
+      sql = `-- AskDB Database Schema
 CREATE TABLE users (
   id SERIAL PRIMARY KEY,
   google_id VARCHAR(255) UNIQUE,
@@ -255,57 +519,8 @@ CREATE TABLE query_history (
   execution_time_ms INT,
   row_count INT,
   is_favorite BOOLEAN DEFAULT FALSE
-);
-
-CREATE TABLE departments (
-  id SERIAL PRIMARY KEY,
-  department_name VARCHAR(100) NOT NULL UNIQUE,
-  budget BIGINT NOT NULL DEFAULT 0,
-  head_id INT
-);
-
-CREATE TABLE employees (
-  id SERIAL PRIMARY KEY,
-  name VARCHAR(255) NOT NULL,
-  department VARCHAR(100) REFERENCES departments(department_name),
-  salary DECIMAL(10, 2) NOT NULL,
-  hire_date DATE NOT NULL,
-  years_experience DECIMAL(4, 1),
-  location VARCHAR(100)
-);
-
-CREATE TABLE customers (
-  id SERIAL PRIMARY KEY,
-  company VARCHAR(255) NOT NULL,
-  email VARCHAR(255) UNIQUE,
-  country VARCHAR(60) NOT NULL,
-  status VARCHAR(50) DEFAULT 'active',
-  annual_contract_value DECIMAL(12, 2)
-);
-
-CREATE TABLE orders (
-  id SERIAL PRIMARY KEY,
-  customer_id INT REFERENCES customers(id) ON DELETE CASCADE,
-  total_amount DECIMAL(12, 2) NOT NULL,
-  order_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-  status VARCHAR(50)
-);
-
-CREATE TABLE sales (
-  id SERIAL PRIMARY KEY,
-  employee_id INT REFERENCES employees(id),
-  customer_id INT REFERENCES customers(id),
-  amount DECIMAL(12, 2) NOT NULL,
-  region VARCHAR(50) NOT NULL
-);
-
-CREATE TABLE support_tickets (
-  id SERIAL PRIMARY KEY,
-  customer_id INT REFERENCES customers(id) ON DELETE CASCADE,
-  priority VARCHAR(20),
-  status VARCHAR(20),
-  resolution_time_hrs DECIMAL(6, 2)
 );`;
+    }
 
     navigator.clipboard.writeText(sql);
     setCopiedSql(true);
@@ -321,39 +536,41 @@ CREATE TABLE support_tickets (
       x: e.clientX,
       y: e.clientY,
       nodeX: current.x,
-      nodeY: current.y
+      nodeY: current.y,
     };
   };
 
   // Canvas Pan handlers
   const handleCanvasMouseDown = (e) => {
-    // Only drag with left click and not on a button
     if (e.button !== 0) return;
     setIsPanning(true);
     panStartRef.current = {
       x: e.clientX - pan.x,
-      y: e.clientY - pan.y
+      y: e.clientY - pan.y,
     };
   };
 
-  const handleMouseMove = useCallback((e) => {
-    if (draggingNode) {
-      const dx = (e.clientX - dragStartRef.current.x) / zoom;
-      const dy = (e.clientY - dragStartRef.current.y) / zoom;
-      setPositions(prev => ({
-        ...prev,
-        [draggingNode]: {
-          x: Math.round(dragStartRef.current.nodeX + dx),
-          y: Math.round(dragStartRef.current.nodeY + dy)
-        }
-      }));
-    } else if (isPanning) {
-      setPan({
-        x: e.clientX - panStartRef.current.x,
-        y: e.clientY - panStartRef.current.y
-      });
-    }
-  }, [draggingNode, isPanning, zoom]);
+  const handleMouseMove = useCallback(
+    (e) => {
+      if (draggingNode) {
+        const dx = (e.clientX - dragStartRef.current.x) / zoom;
+        const dy = (e.clientY - dragStartRef.current.y) / zoom;
+        setPositions((prev) => ({
+          ...prev,
+          [draggingNode]: {
+            x: Math.round(dragStartRef.current.nodeX + dx),
+            y: Math.round(dragStartRef.current.nodeY + dy),
+          },
+        }));
+      } else if (isPanning) {
+        setPan({
+          x: e.clientX - panStartRef.current.x,
+          y: e.clientY - panStartRef.current.y,
+        });
+      }
+    },
+    [draggingNode, isPanning, zoom]
+  );
 
   const handleMouseUp = useCallback(() => {
     if (draggingNode) setDraggingNode(null);
@@ -374,30 +591,28 @@ CREATE TABLE support_tickets (
     if (e.ctrlKey || e.metaKey || e.altKey) {
       e.preventDefault();
       const zoomDelta = e.deltaY > 0 ? -0.08 : 0.08;
-      setZoom(z => Math.min(1.8, Math.max(0.45, +(z + zoomDelta).toFixed(2))));
+      setZoom((z) => Math.min(1.8, Math.max(0.45, +(z + zoomDelta).toFixed(2))));
     } else {
-      // Pan with trackpad
-      setPan(p => ({
+      setPan((p) => ({
         x: p.x - e.deltaX,
-        y: p.y - e.deltaY
+        y: p.y - e.deltaY,
       }));
     }
   };
 
   // Helper to calculate relationship anchor point
   const getColAnchor = (tableId, colName, isTarget = false, otherTableId = null) => {
-    const table = SCHEMA_TABLES.find(t => t.id === tableId);
-    const pos = positions[tableId] || { x: 0, y: 0 };
+    const table = displayTables.find((t) => t.id === tableId || t.name === tableId);
+    const pos = positions[tableId] || (table && positions[table.id]) || { x: 0, y: 0 };
     if (!table) return { x: pos.x, y: pos.y };
 
-    const colIdx = table.columns.findIndex(c => c.name === colName);
+    const colIdx = table.columns.findIndex((c) => c.name === colName);
     const validIdx = colIdx >= 0 ? colIdx : 0;
     const y = pos.y + HEADER_HEIGHT + validIdx * ROW_HEIGHT + ROW_HEIGHT / 2;
 
-    const otherPos = otherTableId ? (positions[otherTableId] || { x: 0, y: 0 }) : null;
+    const otherPos = otherTableId ? positions[otherTableId] || { x: 0, y: 0 } : null;
     let attachRight = true;
     if (otherPos) {
-      // If target is to the left of source, attach to left side of source and right side of target
       if (isTarget) {
         attachRight = otherPos.x > pos.x + CARD_WIDTH;
       } else {
@@ -410,20 +625,19 @@ CREATE TABLE support_tickets (
   };
 
   // Calculate canvas bounding box for minimap
-  const allX = Object.values(positions).map(p => p.x);
-  const allY = Object.values(positions).map(p => p.y);
-  const minCanvasX = Math.min(0, ...allX) - 40;
-  const maxCanvasX = Math.max(1050, ...allX) + CARD_WIDTH + 60;
-  const minCanvasY = Math.min(0, ...allY) - 40;
-  const maxCanvasY = Math.max(1050, ...allY) + 400;
-  const boundsWidth = maxCanvasX - minCanvasX;
-  const boundsHeight = maxCanvasY - minCanvasY;
+  const allX = Object.values(positions).map((p) => p.x);
+  const allY = Object.values(positions).map((p) => p.y);
+  const minCanvasX = allX.length > 0 ? Math.min(0, ...allX) - 40 : -40;
+  const maxCanvasX = allX.length > 0 ? Math.max(1050, ...allX) + CARD_WIDTH + 60 : 1200;
+  const minCanvasY = allY.length > 0 ? Math.min(0, ...allY) - 40 : -40;
+  const maxCanvasY = allY.length > 0 ? Math.max(1050, ...allY) + 400 : 1200;
+  const boundsWidth = Math.max(800, maxCanvasX - minCanvasX);
+  const boundsHeight = Math.max(600, maxCanvasY - minCanvasY);
 
   // Empty state when user has not connected to any database yet
   if (!connectedDb) {
     return (
       <div className="w-full flex flex-col h-[calc(100vh-140px)] min-h-[640px] select-none">
-        
         {/* Top Controls & Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4 shrink-0 px-1 border-b border-slate-100 pb-3">
           <div>
@@ -440,7 +654,7 @@ CREATE TABLE support_tickets (
 
         {/* Empty state: No database connected with recolored No connection lottie */}
         <div className="flex-1 flex flex-col items-center justify-center text-center -mt-8 sm:-mt-14 pb-8 mx-auto">
-          <div 
+          <div
             className="w-[320px] h-[260px] sm:w-[420px] sm:h-[320px] flex items-center justify-center mx-auto"
             aria-label="No database connected illustration"
           >
@@ -450,7 +664,10 @@ CREATE TABLE support_tickets (
               loop={!prefersReducedMotion}
               renderConfig={{
                 autoResize: true,
-                devicePixelRatio: typeof window !== 'undefined' ? Math.max(window.devicePixelRatio || 1, 2) : 2
+                devicePixelRatio:
+                  typeof window !== 'undefined'
+                    ? Math.max(window.devicePixelRatio || 1, 2)
+                    : 2,
               }}
               className="w-full h-full object-contain pointer-events-none"
             />
@@ -462,14 +679,12 @@ CREATE TABLE support_tickets (
             Connect to a database first to explore its schema, view entity relationships, and inspect tables.
           </p>
         </div>
-
       </div>
     );
   }
 
   return (
     <div className="w-full flex flex-col h-[calc(100vh-140px)] min-h-[640px] select-none">
-      
       {/* ------------------------------------------------------------- */}
       {/* TOP CONTROLS & TOOLBAR                                        */}
       {/* ------------------------------------------------------------- */}
@@ -480,7 +695,7 @@ CREATE TABLE support_tickets (
               Schema Explorer
             </h2>
             <span className="text-[11px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200/70">
-              {SCHEMA_TABLES.length} Tables
+              {displayTables.length} Tables
             </span>
           </div>
           <p className="text-[13px] text-slate-500 mt-1">
@@ -598,14 +813,14 @@ CREATE TABLE support_tickets (
           style={{
             backgroundImage: `radial-gradient(#cbd5e1 1.2px, transparent 1.2px)`,
             backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
-            backgroundPosition: `${pan.x}px ${pan.y}px`
+            backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
         >
           {/* Draggable & Scalable World Layer */}
           <div
             className="absolute top-0 left-0 w-full h-full origin-top-left pointer-events-none"
             style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
             }}
           >
             {/* SVG Relationship Connector Lines */}
@@ -619,11 +834,17 @@ CREATE TABLE support_tickets (
                   <stop offset="100%" stopColor="#6366f1" />
                 </linearGradient>
                 <filter id="lineGlow" x="-20%" y="-20%" width="140%" height="140%">
-                  <feDropShadow dx="0" dy="1" stdDeviation="2" floodColor="#9333ea" floodOpacity="0.25" />
+                  <feDropShadow
+                    dx="0"
+                    dy="1"
+                    stdDeviation="2"
+                    floodColor="#9333ea"
+                    floodOpacity="0.25"
+                  />
                 </filter>
               </defs>
 
-              {SCHEMA_RELATIONSHIPS.map((rel) => {
+              {displayRelationships.map((rel) => {
                 const sourceAnchor = getColAnchor(rel.fromTable, rel.fromCol, false, rel.toTable);
                 const targetAnchor = getColAnchor(rel.toTable, rel.toCol, true, rel.fromTable);
 
@@ -695,21 +916,23 @@ CREATE TABLE support_tickets (
             </svg>
 
             {/* Table Nodes */}
-            {SCHEMA_TABLES.map((table) => {
+            {displayTables.map((table) => {
               const pos = positions[table.id] || { x: 0, y: 0 };
               const isHovered = hoveredTable === table.id;
               const isConnectedToHover =
                 hoveredTable &&
-                SCHEMA_RELATIONSHIPS.some(
-                  r =>
+                displayRelationships.some(
+                  (r) =>
                     (r.fromTable === hoveredTable && r.toTable === table.id) ||
                     (r.toTable === hoveredTable && r.fromTable === table.id)
                 );
 
               const isRelHovered =
                 hoveredRel &&
-                SCHEMA_RELATIONSHIPS.some(
-                  r => r.id === hoveredRel && (r.fromTable === table.id || r.toTable === table.id)
+                displayRelationships.some(
+                  (r) =>
+                    r.id === hoveredRel &&
+                    (r.fromTable === table.id || r.toTable === table.id)
                 );
 
               const isHighlighted = isHovered || isConnectedToHover || isRelHovered;
@@ -719,7 +942,7 @@ CREATE TABLE support_tickets (
                   key={table.id}
                   style={{
                     transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
-                    width: `${CARD_WIDTH}px`
+                    width: `${CARD_WIDTH}px`,
                   }}
                   onMouseEnter={() => setHoveredTable(table.id)}
                   onMouseLeave={() => setHoveredTable(null)}
@@ -755,11 +978,23 @@ CREATE TABLE support_tickets (
                         <div className="flex items-center gap-2 truncate pr-2">
                           {/* Column Attribute Icon */}
                           {col.isPk ? (
-                            <Key size={11} className="text-amber-500 shrink-0" title="Primary Key" />
+                            <Key
+                              size={11}
+                              className="text-amber-500 shrink-0"
+                              title="Primary Key"
+                            />
                           ) : col.isFk ? (
-                            <Link2 size={11} className="text-purple-500 shrink-0" title={`Foreign Key: ${col.fkRef}`} />
+                            <Link2
+                              size={11}
+                              className="text-purple-500 shrink-0"
+                              title={`Foreign Key: ${col.fkRef}`}
+                            />
                           ) : col.isUnique ? (
-                            <Sparkles size={11} className="text-indigo-400 shrink-0" title="Unique Constraint" />
+                            <Sparkles
+                              size={11}
+                              className="text-indigo-400 shrink-0"
+                              title="Unique Constraint"
+                            />
                           ) : !col.isNullable ? (
                             <span
                               className="w-1.5 h-1.5 rotate-45 bg-slate-400 rounded-[0.5px] shrink-0"
@@ -820,14 +1055,15 @@ CREATE TABLE support_tickets (
           <div className="hidden sm:block absolute bottom-3 right-3 z-30 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl p-2 shadow-sm w-[150px] h-[100px] overflow-hidden">
             <div className="relative w-full h-full bg-slate-100/60 rounded border border-slate-200/50">
               {/* Scaled node representations */}
-              {SCHEMA_TABLES.map(table => {
+              {displayTables.map((table) => {
                 const pos = positions[table.id] || { x: 0, y: 0 };
                 const scaleX = 135 / boundsWidth;
                 const scaleY = 85 / boundsHeight;
                 const miniX = (pos.x - minCanvasX) * scaleX;
                 const miniY = (pos.y - minCanvasY) * scaleY;
                 const miniW = CARD_WIDTH * scaleX;
-                const miniH = (HEADER_HEIGHT + table.columns.length * ROW_HEIGHT) * scaleY;
+                const miniH =
+                  (HEADER_HEIGHT + table.columns.length * ROW_HEIGHT) * scaleY;
 
                 return (
                   <div
@@ -839,7 +1075,7 @@ CREATE TABLE support_tickets (
                       left: `${miniX}px`,
                       top: `${miniY}px`,
                       width: `${Math.max(4, miniW)}px`,
-                      height: `${Math.max(4, miniH)}px`
+                      height: `${Math.max(4, miniH)}px`,
                     }}
                   />
                 );
@@ -849,10 +1085,22 @@ CREATE TABLE support_tickets (
               <div
                 className="absolute border border-purple-500 bg-purple-500/10 rounded-[1px] pointer-events-none"
                 style={{
-                  left: `${Math.max(0, (-pan.x / zoom - minCanvasX) * (135 / boundsWidth))}px`,
-                  top: `${Math.max(0, (-pan.y / zoom - minCanvasY) * (85 / boundsHeight))}px`,
-                  width: `${Math.min(135, (800 / zoom) * (135 / boundsWidth))}px`,
-                  height: `${Math.min(85, (550 / zoom) * (85 / boundsHeight))}px`
+                  left: `${Math.max(
+                    0,
+                    (-pan.x / zoom - minCanvasX) * (135 / boundsWidth)
+                  )}px`,
+                  top: `${Math.max(
+                    0,
+                    (-pan.y / zoom - minCanvasY) * (85 / boundsHeight)
+                  )}px`,
+                  width: `${Math.min(
+                    135,
+                    (800 / zoom) * (135 / boundsWidth)
+                  )}px`,
+                  height: `${Math.min(
+                    85,
+                    (550 / zoom) * (85 / boundsHeight)
+                  )}px`,
                 }}
               />
             </div>
@@ -864,7 +1112,7 @@ CREATE TABLE support_tickets (
         /* ------------------------------------------------------------- */
         <div className="flex-1 overflow-y-auto pr-1">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-8">
-            {SCHEMA_TABLES.map((tbl, idx) => (
+            {displayTables.map((tbl, idx) => (
               <div
                 key={idx}
                 className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs hover:shadow-md transition-shadow"
@@ -872,7 +1120,9 @@ CREATE TABLE support_tickets (
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                   <div className="flex items-center gap-2">
                     <Table2 size={16} className="text-purple-600" />
-                    <span className="font-bold text-[14px] text-slate-900">{tbl.name}</span>
+                    <span className="font-bold text-[14px] text-slate-900">
+                      {tbl.name}
+                    </span>
                   </div>
                   <span className="text-[11px] font-semibold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
                     {tbl.rows}
@@ -895,7 +1145,9 @@ CREATE TABLE support_tickets (
                         )}
                         <span className="font-mono text-slate-800">{col.name}</span>
                       </div>
-                      <span className="font-mono text-[11px] text-slate-400">{col.type}</span>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        {col.type}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -907,4 +1159,3 @@ CREATE TABLE support_tickets (
     </div>
   );
 }
-

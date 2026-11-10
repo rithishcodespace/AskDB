@@ -9,6 +9,7 @@ Qdrant native BM25 full-text indexing.
 
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
 from langchain_core.documents import Document
 
@@ -176,22 +177,27 @@ def extract_schema_with_mcp(
     except Exception as rel_exc:
         logger.warning(f"Failed to fetch table relationships for {conn_id}: {rel_exc}")
 
-    # Inspect each table's columns, primary keys, and foreign keys
-    tables_data: List[Dict[str, Any]] = []
-    for tbl_name in table_names:
-        schema_def = get_table_schema(
-            user_id=u_id,
-            connection_id=conn_id,
-            table_name=tbl_name,
-            schema_name=resolved_schema,
-        )
+    # Inspect each table's columns, primary keys, and foreign keys concurrently
+    def _inspect_single_table(tbl_name: str) -> Dict[str, Any]:
+        try:
+            schema_def = get_table_schema(
+                user_id=u_id,
+                connection_id=conn_id,
+                table_name=tbl_name,
+                schema_name=resolved_schema,
+            )
+        except Exception as se:
+            schema_def = {"success": False, "columns": [], "error": str(se)}
 
-        fk_def = get_foreign_keys(
-            user_id=u_id,
-            connection_id=conn_id,
-            table_name=tbl_name,
-            schema_name=resolved_schema,
-        )
+        try:
+            fk_def = get_foreign_keys(
+                user_id=u_id,
+                connection_id=conn_id,
+                table_name=tbl_name,
+                schema_name=resolved_schema,
+            )
+        except Exception as fe:
+            fk_def = {"success": False, "foreign_keys": [], "error": str(fe)}
 
         columns = schema_def.get("columns", []) if schema_def.get("success") else []
         pks = schema_def.get("primary_key", []) if schema_def.get("success") else []
@@ -225,7 +231,7 @@ def extract_schema_with_mcp(
             except Exception:
                 pass
 
-        tables_data.append({
+        return {
             "table_name": tbl_name,
             "columns": columns,
             "primary_keys": pks,
@@ -235,7 +241,54 @@ def extract_schema_with_mcp(
             "database_type": database_type,
             "sample_rows": sample_rows,
             "table_stats": table_stats,
-        })
+        }
+
+    worker_count = min(8, max(1, len(table_names)))
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        tables_data = list(pool.map(_inspect_single_table, table_names))
+
+    # If no explicit foreign key constraints exist in database catalog, infer relationships
+    if not all_relationships:
+        for t_data in tables_data:
+            src_table = t_data["table_name"]
+            for col in t_data.get("columns", []):
+                cname = col.get("name", "")
+                if cname.endswith("_id") and cname != "id":
+                    prefix = cname[:-3]
+                    for other in tables_data:
+                        target_tbl = other["table_name"]
+                        if target_tbl == src_table:
+                            continue
+                        if (
+                            target_tbl.lower() in (prefix.lower(), f"{prefix.lower()}s", f"{prefix.lower()}es")
+                            or target_tbl.lower().endswith(prefix.lower())
+                        ):
+                            target_cols = [c.get("name") for c in other.get("columns", [])]
+                            target_pk = other.get("primary_keys", [])
+                            matched_col = None
+                            if cname in target_cols:
+                                matched_col = cname
+                            elif "id" in target_cols:
+                                matched_col = "id"
+                            elif target_pk:
+                                matched_col = target_pk[0]
+                            if matched_col:
+                                all_relationships.append({
+                                    "source_table": src_table,
+                                    "from_table": src_table,
+                                    "target_table": target_tbl,
+                                    "to_table": target_tbl,
+                                    "from_columns": [cname],
+                                    "to_columns": [matched_col],
+                                    "join_condition": f"{src_table}.{cname} = {target_tbl}.{matched_col}",
+                                    "type": "many_to_one",
+                                    "inferred": True,
+                                })
+                                t_data.setdefault("foreign_keys", []).append({
+                                    "constrained_columns": [cname],
+                                    "referred_table": target_tbl,
+                                    "referred_columns": [matched_col],
+                                })
 
     return {
         "success": True,

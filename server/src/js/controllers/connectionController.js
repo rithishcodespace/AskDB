@@ -115,6 +115,8 @@ const resolveUserId = async (req, res) => {
 const formatConnectionResponse = (row) => ({
   id: `conn-${row.id}`,
   dbId: row.id,
+  userId: row.user_id,
+  user_id: row.user_id,
   name: row.name,
   type: row.type,
   host: row.host,

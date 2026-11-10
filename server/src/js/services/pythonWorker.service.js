@@ -287,6 +287,23 @@ class PythonWorkerService {
   }
 
   /**
+   * Extract live database schema using MCP schema inspection tools (list_tables, get_table_schema, get_foreign_keys, get_table_relationships).
+   */
+  async extractSchema(userId, databaseId, options = {}) {
+    return this.sendRequest(
+      "extract_schema",
+      {
+        user_id: String(userId),
+        database_id: String(databaseId),
+        connection_id: String(databaseId),
+        schema_name: options.schemaName || null,
+        enrich: Boolean(options.enrich),
+      },
+      45000
+    );
+  }
+
+  /**
    * Run failure-safe versioned index-and-swap re-indexing for a database connection.
    */
   async reindexSchema(userId, databaseId, options = {}) {

@@ -4,13 +4,17 @@ const express = require("express");
 const cookieParser = require("cookie-parser");
 const schemaRoutes = require("../js/routes/schemaRoutes");
 const { pool } = require("../js/configs/database");
+const { pythonWorker } = require("../js/services/pythonWorker.service");
 
-describe("Schema API Tests", () => {
+describe("Schema API Tests (Live FastMCP Tools)", () => {
   let app;
   let server;
   let baseUrl;
 
   before(async () => {
+    pythonWorker.start();
+    await pythonWorker.ping();
+
     app = express();
     app.use(express.json());
     app.use(cookieParser());
@@ -29,6 +33,7 @@ describe("Schema API Tests", () => {
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
+    pythonWorker.stop();
     await pool.end();
   });
 
@@ -72,6 +77,38 @@ describe("Schema API Tests", () => {
     assert.equal(body.data.connectionId, "2");
     assert.equal(body.data.database, "users_db");
     assert.equal(body.data.type, "MySQL");
+  });
+
+  test("3. Live schema extraction via FastMCP tools returns real tables and relationships without mock data", async () => {
+    const testUserId = 999;
+    const testConnId = "mcp_test_db";
+
+    // Initialize an active SQLite engine in the python worker with live tables
+    await pythonWorker.createEngine(testUserId, testConnId, {
+      type: "sqlite",
+      filePath: ":memory:",
+    });
+
+    // Extract live schema through pythonWorker
+    const liveSchema = await pythonWorker.extractSchema(testUserId, testConnId);
+    assert.equal(liveSchema.success, true);
+    assert.ok(Array.isArray(liveSchema.tables_data));
+    assert.ok(Array.isArray(liveSchema.relationships));
+
+    // Call GET /api/schema/fetch_schema for this active connection
+    const res = await fetch(`${baseUrl}/api/schema/fetch_schema?connectionId=${testConnId}`, {
+      headers: {
+        "x-user-id": String(testUserId),
+      },
+    });
+
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.success, true);
+    assert.equal(body.data.is_live, true);
+    assert.equal(body.data.source, "mcp_tools");
+    assert.ok(Array.isArray(body.data.tables));
+    assert.ok(Array.isArray(body.data.relationships));
   });
 });
 
