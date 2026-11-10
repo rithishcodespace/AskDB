@@ -41,6 +41,7 @@ import {
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
 import SchemaVisualizer from './SchemaVisualizer';
+import QueryChart from './components/visualization/QueryChart';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 
 // Stylized AskDB C-Ring Gradient Logo matching Landing Page & Auth Page
@@ -838,6 +839,15 @@ export default function WorkspacePage({ user, onLogout }) {
           sql: `SELECT company, country, SUM(total_amount) AS revenue, COUNT(o.id) AS orders_count\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nGROUP BY company, country\nORDER BY revenue DESC;`,
           time: '14ms',
           columns: ['company', 'country', 'revenue', 'orders_count'],
+          visualization: {
+            enabled: true,
+            chart_type: 'bar',
+            title: 'Top Customers by Revenue',
+            description: 'Comparison of total revenue across companies',
+            x_axis: 'company',
+            y_axis: ['revenue'],
+            legend: false,
+          },
           rows: [
             ['Acme Corp', 'United States', '$482,900', '142'],
             ['Globex Inc', 'Germany', '$340,120', '98'],
@@ -1791,9 +1801,26 @@ export default function WorkspacePage({ user, onLogout }) {
                               const paginatedRows = item.rows.slice(startIdx, endIdx);
 
                               return (
-                                <div className="space-y-1.5">
-                                  <div className="w-full overflow-x-auto rounded-xl border border-slate-200/80 bg-white shadow-2xs transition-all">
-                                    <table className="min-w-full text-left text-[13px] border-collapse">
+                                <div className="space-y-3.5">
+                                  {/* AI-Generated Natural Language Explanation */}
+                                  {textContent && typeof textContent === 'string' && textContent.trim() && (
+                                    <div className="rounded-xl border border-purple-100 bg-[#fbfaff] p-3.5 text-[13px] text-slate-800 leading-relaxed font-sans shadow-2xs">
+                                      <div className="whitespace-pre-wrap">{textContent}</div>
+                                    </div>
+                                  )}
+
+                                  {/* Dynamic Apache ECharts Visualization */}
+                                  {item.visualization && item.visualization.enabled && (
+                                    <QueryChart
+                                      data={{ columns: item.columns, rows: item.rows }}
+                                      spec={item.visualization}
+                                    />
+                                  )}
+
+                                  {/* Tabular SQL Results */}
+                                  <div className="space-y-1.5">
+                                    <div className="w-full overflow-x-auto rounded-xl border border-slate-200/80 bg-white shadow-2xs transition-all">
+                                      <table className="min-w-full text-left text-[13px] border-collapse">
                                       <thead className="border-b border-slate-100 bg-[#f8fafc] text-[12px] font-bold text-slate-700">
                                         <tr>
                                           {item.columns.map((col, idx) => (
@@ -1872,6 +1899,7 @@ export default function WorkspacePage({ user, onLogout }) {
                                       Scroll horizontally to view all {item.columns.length} columns.
                                     </p>
                                   )}
+                                  </div>
                                 </div>
                               );
                             } else if (textContent) {

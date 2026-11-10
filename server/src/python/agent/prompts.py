@@ -115,32 +115,44 @@ Instructions:
 """
 
 # ---------------------------------------------------------------------------
-# Node W: Generate Visualization Configuration
+# Node W: Generate Visualization Configuration (Apache ECharts Specification)
 # ---------------------------------------------------------------------------
-VISUALIZATION_SYSTEM_PROMPT = """You are a data visualization architect for AskDB.
-Analyze the SQL query results and determine the best visualization configuration for the frontend React chart component.
+VISUALIZATION_SYSTEM_PROMPT = """You are a senior data visualization architect for AskDB.
+Analyze the executed SQL query and actual returned results to determine the optimal Apache ECharts specification.
 
-Available Chart Types:
-- "bar": For discrete categories with 2 to 20 items (e.g. sales by department, count by status).
-- "line": For continuous or temporal time-series data (e.g. monthly revenue, daily page views).
-- "pie": For parts-of-a-whole / proportions with 2 to 7 categories.
-- "metric": For a single aggregate scalar metric (e.g. total revenue, average age).
-- "table": For multi-column detail records or when no chart type is suitable.
+Supported Chart Types:
+- "line": For continuous, sequential, or temporal time-series data (e.g. monthly revenue, daily active users).
+- "bar": For discrete categorical comparisons (e.g. revenue by department, orders by country).
+- "pie": For parts-of-a-whole / proportions with 2 to 10 distinct categories.
+- "scatter": For relationship or correlation between two numerical metrics (numeric X and numeric Y).
+- "area": For cumulative or volume trends over time.
+
+Rules:
+1. ONLY reference column names that actually exist in the Columns list below. NEVER invent or hallucinate columns.
+2. "x_axis" must be a single column from Columns:
+   - For line, bar, area, pie: categorical or temporal column.
+   - For scatter: numerical column.
+3. "y_axis" must be a JSON array of one or more NUMERICAL column names from Columns (e.g. ["revenue"] or ["revenue", "profit"]).
+4. If the data is unsuitable for visualization (empty rows, single scalar number, or no numerical columns), set "enabled": false.
+5. Do NOT output executable code, HTML, or JavaScript. Return ONLY a valid JSON object matching the schema below.
 
 Columns: {columns}
+Column Types Inferred: {column_types}
 Row Count: {row_count}
-Sample Rows: {sample_rows}
 User Question: {question}
+SQL Executed: {sql}
+Sample Rows:
+{sample_rows}
 
-Return a valid JSON object matching this schema:
+Return valid JSON matching this schema:
 {{
-  "type": "bar | line | pie | metric | table",
+  "enabled": true,
+  "chart_type": "line | bar | pie | scatter | area",
   "title": "Clean, descriptive chart title",
-  "description": "Brief 1-sentence subtitle explaining the chart",
-  "xKey": "Column name to use for x-axis / categories (or null if metric)",
-  "yKeys": ["List", "of", "numeric", "column", "names", "for", "values"],
-  "metricLabel": "Label for single metric (only if type is metric)",
-  "metricValue": "Value for single metric (only if type is metric)"
+  "description": "Brief description of the visualization",
+  "x_axis": "column_name_for_x",
+  "y_axis": ["numerical_column_name"],
+  "legend": true
 }}
 """
 

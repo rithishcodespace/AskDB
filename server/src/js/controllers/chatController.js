@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
 const { pool } = require("../configs/database");
 const { pythonWorker } = require("../services/pythonWorker.service");
+const { validateVisualization } = require("../services/visualization");
 
 const JWT_SECRET =
   process.env.JWT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
@@ -221,8 +222,26 @@ const queryChat = async (req, res, next) => {
       if (agentResult.rows !== undefined) responseData.rows = agentResult.rows;
       if (agentResult.answer !== undefined) responseData.answer = agentResult.answer;
       if (agentResult.textResult !== undefined) responseData.textResult = agentResult.textResult;
-      if (agentResult.visualization !== undefined) responseData.visualization = agentResult.visualization;
       if (agentResult.status !== undefined) responseData.status = agentResult.status;
+
+      // Validate visualization specification against actual SQL execution results
+      if (agentResult.visualization !== undefined || (agentResult.columns && agentResult.rows)) {
+        const rawViz = agentResult.visualization ?? agentResult.visualization_config;
+        const validatedViz = validateVisualization(rawViz, {
+          columns: agentResult.columns || [],
+          rows: agentResult.rows || [],
+          prompt,
+        });
+        responseData.visualization = validatedViz;
+      }
+    }
+
+    // Attach structured result object for consumers
+    if (responseData.columns || responseData.rows) {
+      responseData.result = {
+        columns: responseData.columns || [],
+        rows: responseData.rows || [],
+      };
     }
 
     return res.status(200).json({
@@ -240,6 +259,7 @@ const queryChat = async (req, res, next) => {
       sql: responseData.sql,
       columns: responseData.columns,
       rows: responseData.rows,
+      result: responseData.result,
       answer: responseData.answer,
       textResult: responseData.textResult,
       visualization: responseData.visualization,

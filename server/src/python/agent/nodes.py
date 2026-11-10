@@ -569,55 +569,12 @@ def generate_natural_language_answer(state: AgentState) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Node W: Generate Visualization Configuration
+# Node W: Generate Visualization Configuration (Apache ECharts Specification)
 # ---------------------------------------------------------------------------
 def generate_visualization_config(state: AgentState) -> Dict[str, Any]:
-    """Determine best visualization type (bar, line, pie, metric, table) and configuration."""
-    question = state.get("question", "")
-    res = state.get("execution_result") or {}
-    rows = res.get("rows", [])
-    cols = res.get("columns", [])
-    row_count = res.get("row_count", len(rows))
-
-    # Fast heuristics
-    viz_config = None
-    if row_count == 1 and len(cols) == 1:
-        val = rows[0][0] if rows and rows[0] else ""
-        viz_config = {
-            "type": "metric",
-            "title": cols[0].replace("_", " ").title(),
-            "description": f"Computed {cols[0]}",
-            "metricLabel": cols[0],
-            "metricValue": str(val),
-        }
-    elif row_count > 0 and len(cols) >= 2:
-        system_prompt = VISUALIZATION_SYSTEM_PROMPT.format(
-            question=question,
-            columns=", ".join(cols),
-            row_count=row_count,
-            sample_rows=json.dumps(rows[:10], default=str),
-        )
-        try:
-            llm = _get_llm("openai/gpt-oss-20b")
-            resp = llm.invoke([
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": "Generate the visualization configuration JSON."},
-            ])
-            raw_content = _content_to_str(resp.content)
-            parsed = _safe_json_parse(raw_content)
-            if parsed and "type" in parsed:
-                viz_config = parsed
-        except Exception:
-            pass
-
-    if not viz_config:
-        viz_config = {
-            "type": "table",
-            "title": "Query Results",
-            "description": f"{row_count} rows returned",
-        }
-
-    return {"visualization_config": viz_config}
+    """Determine best visualization type (line, bar, pie, scatter, area) and structured chart specification."""
+    from agent.visualization_node import generate_visualization_node
+    return generate_visualization_node(state)
 
 
 # ---------------------------------------------------------------------------
