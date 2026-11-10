@@ -7,7 +7,13 @@ Provides input validation, SQL AST validation via SQLGlot, and output protection
 """
 
 from .input_guard import GuardResult, InputGuard, is_valid_luhn, validate_input
-from .output_guard import OutputGuard, OutputGuardResult, sanitize_output, validate_output
+from .output_guard import (
+    OutputGuard,
+    OutputGuardResult,
+    sanitize_error_message,
+    sanitize_output,
+    validate_output,
+)
 from .sql_guard import SQLGuard, SQLValidationResult, validate_sql
 
 __all__ = [
@@ -22,5 +28,6 @@ __all__ = [
     "OutputGuardResult",
     "sanitize_output",
     "validate_output",
+    "sanitize_error_message",
 ]
 
