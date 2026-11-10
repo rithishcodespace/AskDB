@@ -15,10 +15,13 @@ import {
   Maximize2,
   Download,
   Info,
-  Plus
+  Plus,
+  Loader2,
+  Database,
+  RefreshCw
 } from 'lucide-react';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
-import { setSchema } from './store/schemaSlice';
+import { setSchema, setSchemaLoading, setSchemaError } from './store/schemaSlice';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
@@ -175,6 +178,266 @@ export const SCHEMA_RELATIONSHIPS = [
 const CARD_WIDTH = 250;
 const HEADER_HEIGHT = 44;
 const ROW_HEIGHT = 27;
+
+const SKELETON_DIAGRAM_CARDS = [
+  {
+    nameWidth: 'w-24',
+    badgeWidth: 'w-12',
+    x: 40,
+    y: 50,
+    columns: [
+      { isPk: true, nameWidth: 'w-12', type: 'int4' },
+      { isFk: true, nameWidth: 'w-24', type: 'int4' },
+      { nameWidth: 'w-28', type: 'numeric' },
+      { nameWidth: 'w-16', type: 'varchar' },
+      { nameWidth: 'w-20', type: 'timestamptz' },
+    ],
+  },
+  {
+    nameWidth: 'w-28',
+    badgeWidth: 'w-14',
+    x: 360,
+    y: 30,
+    columns: [
+      { isPk: true, nameWidth: 'w-12', type: 'int4' },
+      { nameWidth: 'w-20', type: 'varchar' },
+      { nameWidth: 'w-24', type: 'varchar' },
+      { nameWidth: 'w-16', type: 'varchar' },
+      { nameWidth: 'w-22', type: 'date' },
+    ],
+  },
+  {
+    nameWidth: 'w-20',
+    badgeWidth: 'w-10',
+    x: 360,
+    y: 340,
+    columns: [
+      { isPk: true, nameWidth: 'w-12', type: 'int4' },
+      { isFk: true, nameWidth: 'w-20', type: 'int4' },
+      { isFk: true, nameWidth: 'w-24', type: 'int4' },
+      { nameWidth: 'w-16', type: 'int4' },
+      { nameWidth: 'w-20', type: 'numeric' },
+    ],
+  },
+  {
+    nameWidth: 'w-24',
+    badgeWidth: 'w-12',
+    x: 680,
+    y: 120,
+    columns: [
+      { isPk: true, nameWidth: 'w-12', type: 'int4' },
+      { nameWidth: 'w-24', type: 'varchar' },
+      { nameWidth: 'w-20', type: 'varchar' },
+      { nameWidth: 'w-16', type: 'numeric' },
+      { nameWidth: 'w-14', type: 'int4' },
+    ],
+  },
+];
+
+function DiagramSkeleton({ connectedDb }) {
+  return (
+    <div
+      className="relative flex-1 w-full rounded-2xl border border-slate-200/90 overflow-hidden bg-slate-50/70"
+      style={{
+        backgroundImage: 'radial-gradient(#cbd5e1 1.2px, transparent 1.2px)',
+        backgroundSize: '20px 20px',
+      }}
+    >
+      {/* Skeleton SVG Connector Curves */}
+      <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
+        <defs>
+          <linearGradient id="skeleton-line-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#c084fc" stopOpacity="0.4" />
+            <stop offset="50%" stopColor="#a855f7" stopOpacity="0.75" />
+            <stop offset="100%" stopColor="#818cf8" stopOpacity="0.4" />
+          </linearGradient>
+        </defs>
+        {/* Table 0 -> Table 1 */}
+        <path
+          d="M 290 105 C 325 105, 325 85, 360 85"
+          stroke="url(#skeleton-line-grad)"
+          strokeWidth="2"
+          strokeDasharray="4 4"
+          className="animate-dash"
+          fill="none"
+        />
+        {/* Table 1 -> Table 2 */}
+        <path
+          d="M 485 190 C 485 250, 485 280, 485 340"
+          stroke="url(#skeleton-line-grad)"
+          strokeWidth="2"
+          strokeDasharray="4 4"
+          className="animate-dash"
+          fill="none"
+        />
+        {/* Table 2 -> Table 3 */}
+        <path
+          d="M 610 395 C 645 395, 645 175, 680 175"
+          stroke="url(#skeleton-line-grad)"
+          strokeWidth="2"
+          strokeDasharray="4 4"
+          className="animate-dash"
+          fill="none"
+        />
+      </svg>
+
+      {/* Shimmering Table Skeleton Cards */}
+      {SKELETON_DIAGRAM_CARDS.map((card, idx) => (
+        <div
+          key={idx}
+          className="absolute w-[250px] rounded-xl border border-slate-200/80 bg-white/90 shadow-md backdrop-blur-xs overflow-hidden pointer-events-none select-none transition-opacity duration-300"
+          style={{ left: `${card.x}px`, top: `${card.y}px` }}
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between px-3 py-2.5 border-b border-slate-100 bg-slate-50/70">
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 rounded-md bg-purple-200/70 animate-pulse" />
+              <div className={`h-3.5 bg-slate-200/80 rounded animate-shimmer ${card.nameWidth}`} />
+            </div>
+            <div className={`h-3 rounded-full bg-slate-200/60 animate-pulse ${card.badgeWidth}`} />
+          </div>
+
+          {/* Rows */}
+          <div className="py-1">
+            {card.columns.map((col, cIdx) => (
+              <div
+                key={cIdx}
+                className="flex items-center justify-between px-3 h-[27px] border-b border-slate-50 last:border-b-0"
+              >
+                <div className="flex items-center gap-2">
+                  {col.isPk ? (
+                    <div className="w-2.5 h-2.5 rounded-full bg-amber-200 animate-pulse" />
+                  ) : col.isFk ? (
+                    <div className="w-2.5 h-2.5 rounded-full bg-purple-200 animate-pulse" />
+                  ) : (
+                    <div className="w-1.5 h-1.5 rotate-45 rounded-[0.5px] bg-slate-200 animate-pulse" />
+                  )}
+                  <div
+                    className={`h-2.5 rounded bg-slate-200/70 animate-shimmer ${col.nameWidth}`}
+                  />
+                </div>
+                <span className="font-mono text-[10.5px] text-slate-300">
+                  {col.type}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+
+      {/* Centered Floating Status Card */}
+      <div className="absolute inset-0 flex items-center justify-center p-4 z-20 pointer-events-none">
+        <div className="bg-white/95 backdrop-blur-md border border-purple-100/90 shadow-2xl shadow-purple-900/10 rounded-2xl p-6 sm:p-7 max-w-sm w-full text-center pointer-events-auto">
+          <div className="relative mx-auto w-14 h-14 mb-3.5 flex items-center justify-center">
+            <span className="absolute inset-0 rounded-full bg-purple-100 animate-ping opacity-60" />
+            <div className="relative w-12 h-12 rounded-full bg-gradient-to-tr from-purple-600 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-purple-200">
+              <Database size={22} className="animate-pulse" />
+            </div>
+          </div>
+          <h3 className="text-[16px] font-bold text-slate-900 tracking-tight">
+            Extracting Database Schema
+          </h3>
+          <p className="text-[12.5px] text-slate-500 mt-1.5 leading-relaxed">
+            Connecting to{' '}
+            <span className="font-semibold text-purple-700">
+              {connectedDb?.name || 'database'}
+            </span>{' '}
+            via MCP server to map tables, columns, types & foreign keys...
+          </p>
+
+          {/* Shimmer progress bar */}
+          <div className="w-full bg-slate-100 h-1.5 rounded-full mt-4 overflow-hidden relative">
+            <div className="h-full bg-gradient-to-r from-purple-500 via-indigo-500 to-purple-600 rounded-full w-2/5 animate-[pulse_1s_ease-in-out_infinite]" />
+          </div>
+
+          <div className="mt-3 flex items-center justify-center gap-2 text-[11px] font-medium text-slate-400">
+            <Loader2 size={11} className="animate-spin text-purple-500" />
+            <span>Reflecting schema via MCP server</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom-left Legend skeleton */}
+      <div className="absolute bottom-3 left-3 z-30 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl px-3 py-1.5 shadow-sm text-[11px] text-slate-400 flex items-center gap-4 pointer-events-none">
+        <div className="flex items-center gap-1.5">
+          <Key size={12} className="text-amber-400 opacity-60" />
+          <span>Primary Key</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Link2 size={12} className="text-purple-400 opacity-60" />
+          <span>Foreign Key</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Sparkles size={12} className="text-indigo-400 opacity-60" />
+          <span>Unique</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GridSkeleton({ connectedDb }) {
+  return (
+    <div className="flex-1 overflow-y-auto pr-1">
+      {/* Top Banner Notice */}
+      <div className="mb-4 p-3 rounded-xl bg-purple-50/70 border border-purple-100 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <Loader2 size={15} className="animate-spin text-purple-600" />
+          <span className="text-[13px] font-medium text-purple-900">
+            Extracting schema for{' '}
+            <span className="font-semibold">{connectedDb?.name || 'database'}</span>...
+          </span>
+        </div>
+        <span className="text-[11px] font-mono text-purple-600">MCP Reflect</span>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-8">
+        {[...Array(6)].map((_, idx) => (
+          <div
+            key={idx}
+            className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs overflow-hidden"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <div className="w-4 h-4 rounded bg-purple-200/70 animate-pulse" />
+                <div
+                  className="h-4 bg-slate-200/80 rounded animate-shimmer"
+                  style={{ width: `${80 + (idx % 3) * 25}px` }}
+                />
+              </div>
+              <div className="h-3.5 w-12 bg-slate-100 rounded-full animate-pulse" />
+            </div>
+            <div className="mt-3 space-y-2">
+              {[...Array(5)].map((_, cIdx) => (
+                <div
+                  key={cIdx}
+                  className="flex items-center justify-between text-[12px] py-1 px-2 rounded-lg"
+                >
+                  <div className="flex items-center gap-2">
+                    <div
+                      className={`w-2.5 h-2.5 rounded-full ${
+                        cIdx === 0
+                          ? 'bg-amber-200'
+                          : cIdx === 1
+                          ? 'bg-purple-200'
+                          : 'bg-slate-200'
+                      } animate-pulse`}
+                    />
+                    <div
+                      className="h-3 bg-slate-200/60 rounded animate-shimmer"
+                      style={{ width: `${65 + (cIdx % 4) * 20}px` }}
+                    />
+                  </div>
+                  <div className="h-2.5 bg-slate-100 rounded w-10 animate-pulse" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Transforms raw live schema into visual node models.
@@ -347,7 +610,7 @@ function calculateTablePositions(tables) {
   return layout;
 }
 
-export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDatabase }) {
+export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDatabase, isLoading: propLoading }) {
   const dispatch = useDispatch();
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
@@ -362,7 +625,9 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
   const reduxCachedSchema = useSelector((state) =>
     cleanConnId ? state.schema?.byConnectionId?.[cleanConnId] : null
   );
+  const reduxSchemaLoading = useSelector((state) => state.schema?.loading);
 
+  const [internalLoading, setInternalLoading] = useState(false);
   const [liveTables, setLiveTables] = useState(() => reduxCachedSchema?.tables || null);
   const [liveRelationships, setLiveRelationships] = useState(() => reduxCachedSchema?.relationships || null);
 
@@ -373,6 +638,16 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
       setLiveRelationships(reduxCachedSchema.relationships || []);
     }
   }, [reduxCachedSchema]);
+
+  // Is schema currently loading?
+  const isSchemaLoading = Boolean(
+    connectedDb && (
+      propLoading ||
+      reduxSchemaLoading ||
+      internalLoading ||
+      (!reduxCachedSchema?.tables && liveTables === null)
+    )
+  );
 
   // Active tables & relationships: strictly live extracted schema when connected to a database
   const displayTables = connectedDb ? (liveTables || []) : SCHEMA_TABLES;
@@ -427,6 +702,8 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
 
     async function loadSchema() {
       try {
+        setInternalLoading(true);
+        dispatch(setSchemaLoading(true));
         const url = cleanConnId
           ? `${API_URL}/api/schema/fetch_schema?connectionId=${cleanConnId}`
           : `${API_URL}/api/schema/fetch_schema`;
@@ -469,10 +746,16 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
           setLiveTables([]);
           setLiveRelationships([]);
         }
-      } catch (_) {
+      } catch (err) {
         if (isMounted) {
           setLiveTables([]);
           setLiveRelationships([]);
+          dispatch(setSchemaError(err?.message));
+        }
+      } finally {
+        if (isMounted) {
+          setInternalLoading(false);
+          dispatch(setSchemaLoading(false));
         }
       }
     }
@@ -483,6 +766,58 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
       isMounted = false;
     };
   }, [connectedDb, cleanConnId, activeUser, reduxCachedSchema, dispatch]);
+
+  // Refresh schema on demand
+  const handleRefreshSchema = async () => {
+    if (!connectedDb || isSchemaLoading) return;
+    setInternalLoading(true);
+    dispatch(setSchemaLoading(true));
+    try {
+      const url = cleanConnId
+        ? `${API_URL}/api/schema/fetch_schema?connectionId=${cleanConnId}`
+        : `${API_URL}/api/schema/fetch_schema`;
+
+      const headers = { 'Content-Type': 'application/json' };
+      const uId = activeUser?.id || connectedDb.userId || connectedDb.user_id;
+      if (uId) headers['x-user-id'] = String(uId);
+
+      const res = await fetch(url, {
+        method: 'GET',
+        credentials: 'include',
+        headers,
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const rawTables = json?.data?.tables || json?.tables || [];
+        const rawRels = json?.data?.relationships || json?.relationships || [];
+
+        const parsedTables = transformMcpTables(rawTables) || [];
+        const parsedRels = transformMcpRelationships(rawRels, parsedTables) || [];
+
+        setLiveTables(parsedTables);
+        setLiveRelationships(parsedRels);
+        setPositions(calculateTablePositions(parsedTables));
+
+        if (cleanConnId) {
+          dispatch(
+            setSchema({
+              connectionId: cleanConnId,
+              tables: parsedTables,
+              relationships: parsedRels,
+              rawTables,
+              rawRels,
+            })
+          );
+        }
+      }
+    } catch (err) {
+      dispatch(setSchemaError(err?.message));
+    } finally {
+      setInternalLoading(false);
+      dispatch(setSchemaLoading(false));
+    }
+  };
 
   // Reset to auto layout
   const handleAutoLayout = () => {
@@ -729,12 +1064,21 @@ CREATE TABLE query_history (
             <h2 className="text-[22px] font-extrabold tracking-tight text-slate-900 leading-none">
               Schema Explorer
             </h2>
-            <span className="text-[11px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200/70">
-              {displayTables.length} Tables
-            </span>
+            {isSchemaLoading ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide uppercase px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200/70 animate-pulse">
+                <Loader2 size={11} className="animate-spin text-purple-600" />
+                <span>Extracting Schema...</span>
+              </span>
+            ) : (
+              <span className="text-[11px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200/70">
+                {displayTables.length} Tables
+              </span>
+            )}
           </div>
           <p className="text-[13px] text-slate-500 mt-1">
-            {connectedDb
+            {isSchemaLoading
+              ? `Extracting live database schema for ${connectedDb?.name || 'database'} (${connectedDb?.type || 'PostgreSQL'})...`
+              : connectedDb
               ? `Visualizing database schema for ${connectedDb.name || 'AskDB'} (${connectedDb.type || 'PostgreSQL'})`
               : 'Interactive database entity-relationship visualizer.'}
           </p>
@@ -742,6 +1086,20 @@ CREATE TABLE query_history (
 
         {/* Toolbar actions */}
         <div className="flex items-center gap-2">
+          {/* Refresh Schema button */}
+          {connectedDb && (
+            <button
+              type="button"
+              onClick={handleRefreshSchema}
+              disabled={isSchemaLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+              title="Sync live schema from database"
+            >
+              <RefreshCw size={13} className={`text-slate-500 ${isSchemaLoading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{isSchemaLoading ? 'Syncing...' : 'Sync Schema'}</span>
+            </button>
+          )}
+
           {/* View mode toggle */}
           <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200">
             <button
@@ -774,7 +1132,8 @@ CREATE TABLE query_history (
           <button
             type="button"
             onClick={handleCopySql}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
+            disabled={isSchemaLoading || displayTables.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
           >
             {copiedSql ? (
               <>
@@ -794,7 +1153,8 @@ CREATE TABLE query_history (
             <button
               type="button"
               onClick={handleAutoLayout}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
+              disabled={isSchemaLoading || displayTables.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
               title="Reset table positions and alignment"
             >
               <RotateCcw size={13} className="text-slate-500" />
@@ -808,7 +1168,8 @@ CREATE TABLE query_history (
               <button
                 type="button"
                 onClick={handleZoomOut}
-                className="px-2.5 py-1.5 hover:bg-slate-50 text-slate-600 border-r border-slate-100 cursor-pointer"
+                disabled={isSchemaLoading}
+                className="px-2.5 py-1.5 hover:bg-slate-50 text-slate-600 border-r border-slate-100 cursor-pointer disabled:opacity-50"
                 title="Zoom Out"
               >
                 <ZoomOut size={14} />
@@ -816,7 +1177,8 @@ CREATE TABLE query_history (
               <button
                 type="button"
                 onClick={handleResetZoom}
-                className="px-2.5 py-1.5 hover:bg-slate-50 text-[11.5px] font-mono font-bold text-slate-700 cursor-pointer"
+                disabled={isSchemaLoading}
+                className="px-2.5 py-1.5 hover:bg-slate-50 text-[11.5px] font-mono font-bold text-slate-700 cursor-pointer disabled:opacity-50"
                 title="Reset Zoom"
               >
                 {Math.round(zoom * 100)}%
@@ -824,7 +1186,8 @@ CREATE TABLE query_history (
               <button
                 type="button"
                 onClick={handleZoomIn}
-                className="px-2.5 py-1.5 hover:bg-slate-50 text-slate-600 border-l border-slate-100 cursor-pointer"
+                disabled={isSchemaLoading}
+                className="px-2.5 py-1.5 hover:bg-slate-50 text-slate-600 border-l border-slate-100 cursor-pointer disabled:opacity-50"
                 title="Zoom In"
               >
                 <ZoomIn size={14} />
@@ -835,9 +1198,33 @@ CREATE TABLE query_history (
       </div>
 
       {/* ------------------------------------------------------------- */}
-      {/* VIEW A: INTERACTIVE VISUALIZER CANVAS (SUPABASE ER DIAGRAM)    */}
+      {/* MAIN VIEW CONTENT: SKELETON / EMPTY STATE / LIVE VISUALIZER   */}
       {/* ------------------------------------------------------------- */}
-      {viewMode === 'diagram' ? (
+      {isSchemaLoading ? (
+        viewMode === 'diagram' ? (
+          <DiagramSkeleton connectedDb={connectedDb} />
+        ) : (
+          <GridSkeleton connectedDb={connectedDb} />
+        )
+      ) : displayTables.length === 0 ? (
+        <div className="relative flex-1 w-full rounded-2xl border border-slate-200/90 overflow-hidden bg-slate-50/70 flex flex-col items-center justify-center p-6 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-slate-400 mb-3 shadow-xs">
+            <Table2 size={24} className="text-purple-600" />
+          </div>
+          <h3 className="text-[16px] font-bold text-slate-800">No tables discovered</h3>
+          <p className="text-[13px] text-slate-500 max-w-sm mt-1 leading-relaxed">
+            No tables were discovered in {connectedDb?.name || 'this database'}. Check database permissions or click Sync to retry.
+          </p>
+          <button
+            type="button"
+            onClick={handleRefreshSchema}
+            className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
+          >
+            <RefreshCw size={13} className="text-purple-600" />
+            <span>Sync Schema</span>
+          </button>
+        </div>
+      ) : viewMode === 'diagram' ? (
         <div
           ref={containerRef}
           onMouseDown={handleCanvasMouseDown}

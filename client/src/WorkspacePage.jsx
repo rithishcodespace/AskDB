@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { clearUser } from './store/authSlice';
 import { setConnectedConnection, clearConnectedConnection } from './store/connectionSlice';
-import { setSchema, clearSchema, setLastCronDate } from './store/schemaSlice';
+import { setSchema, clearSchema, setSchemaLoading, setSchemaError, setLastCronDate } from './store/schemaSlice';
 import { transformMcpTables, transformMcpRelationships } from './SchemaVisualizer';
 import {
   Menu,
@@ -283,6 +283,7 @@ export default function WorkspacePage({ user, onLogout }) {
         const uId = activeUser?.id || reduxConnectedDb.userId || reduxConnectedDb.user_id;
         if (uId) headers['x-user-id'] = String(uId);
 
+        dispatch(setSchemaLoading(true));
         const res = await fetch(`${API_URL}/api/schema/fetch_schema?connectionId=${connId}`, {
           method: 'GET',
           headers,
@@ -319,6 +320,9 @@ export default function WorkspacePage({ user, onLogout }) {
         }
       } catch (err) {
         console.warn('[SchemaCron] Daily 12:00 schema updation notice:', err);
+        dispatch(setSchemaError(err.message));
+      } finally {
+        dispatch(setSchemaLoading(false));
       }
     };
 
@@ -604,6 +608,7 @@ export default function WorkspacePage({ user, onLogout }) {
     try {
       const sHeaders = { 'Content-Type': 'application/json' };
       if (activeUser?.id) sHeaders['x-user-id'] = String(activeUser.id);
+      dispatch(setSchemaLoading(true));
       fetch(`${API_URL}/api/schema/fetch_schema?connectionId=${targetId}`, {
         method: 'GET',
         headers: sHeaders,
@@ -625,8 +630,16 @@ export default function WorkspacePage({ user, onLogout }) {
             }));
           }
         })
-        .catch(e => console.warn('Auto-schema fetch notice:', e.message));
-    } catch (_) {}
+        .catch(e => {
+          console.warn('Auto-schema fetch notice:', e.message);
+          dispatch(setSchemaError(e.message));
+        })
+        .finally(() => {
+          dispatch(setSchemaLoading(false));
+        });
+    } catch (_) {
+      dispatch(setSchemaLoading(false));
+    }
 
     setNotifications(prev => [
       {
