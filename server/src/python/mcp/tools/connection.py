@@ -38,6 +38,37 @@ def _resolve_engine(user_id: str, connection_id: str) -> Engine:
 
     active_engine = mgr.get_engine(user_id, connection_id)
     if active_engine is None:
+        # Attempt auto-hydration from database_connections catalog
+        try:
+            import psycopg
+            raw_conn_str = os.environ.get("DB_CONNECTION_STRING", "")
+            if raw_conn_str:
+                safe_url = raw_conn_str.replace("@2006@", "%402006@") if "@2006@" in raw_conn_str else raw_conn_str
+                with psycopg.connect(safe_url) as app_db:
+                    with app_db.cursor() as cur:
+                        cur.execute(
+                            "SELECT type, host, port, database_name, username, password, ssl, pooling FROM public.database_connections WHERE id = %s",
+                            (int(str(connection_id).replace("conn-", "")),),
+                        )
+                        row = cur.fetchone()
+                        if row:
+                            cfg = {
+                                "type": row[0],
+                                "host": row[1],
+                                "port": row[2],
+                                "database_name": row[3],
+                                "username": row[4],
+                                "password": row[5],
+                                "ssl": row[6],
+                                "pooling": row[7],
+                                "filePath": row[1],
+                            }
+                            mgr.create_engine(str(user_id), str(connection_id), cfg)
+                            active_engine = mgr.get_engine(user_id, connection_id)
+        except Exception:
+            pass
+
+    if active_engine is None:
         raise ValueError(
             f"No active database connection found for user '{user_id}' and connection '{connection_id}'. "
             "Please connect the database before executing tools."

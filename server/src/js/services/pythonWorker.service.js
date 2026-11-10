@@ -411,6 +411,26 @@ class PythonWorkerService {
   }
 
   /**
+   * Run the LangGraph ReAct agent workflow connecting:
+   * Analysis -> RAG Schema Retrieval -> ReAct Loop (MCP Tools) -> SQL Generation ->
+   * SQLGlot AST Validation -> Self-Correction -> Read-only Execution -> Result Synthesis -> Visualization.
+   *
+   * @param {string} prompt - User natural language question.
+   * @param {Object} options - { userId, connectionId, maxRetries, maxReactSteps }
+   * @returns {Promise<Object>} Final sanitized agent response.
+   */
+  async runAgent(prompt, options = {}) {
+    return this.sendRequest("run_agent", {
+      prompt: String(prompt || ""),
+      query: String(prompt || ""),
+      user_id: options.userId ? String(options.userId) : "default_user",
+      connection_id: options.connectionId ? String(options.connectionId) : null,
+      max_retries: options.maxRetries || 3,
+      max_react_steps: options.maxReactSteps || 3,
+    }, 45000);
+  }
+
+  /**
    * Run SQLGlot AST validation to ensure query is syntactically valid and strictly read-only.
    *
    * @param {string} sql - SQL query string.

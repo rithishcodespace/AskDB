@@ -412,6 +412,29 @@ def handle_request(raw_line: str) -> None:
             })
             return
 
+        # 16. LANGGRAPH REACT AGENT EXECUTION
+        if action in ("chat", "query", "run_agent", "chat_query", "agent_chat"):
+            prompt = payload.get("prompt") or payload.get("query") or payload.get("question") or ""
+            user_id = payload.get("user_id") or payload.get("userId") or "default_user"
+            connection_id = payload.get("connection_id") or payload.get("connectionId") or payload.get("database_id")
+            max_retries = int(payload.get("max_retries", 3))
+            max_react_steps = int(payload.get("max_react_steps", 3))
+
+            from agent.graph import run_agent
+            result = run_agent(
+                question=str(prompt),
+                user_id=str(user_id),
+                connection_id=str(connection_id) if connection_id else None,
+                max_retries=max_retries,
+                max_react_steps=max_react_steps,
+            )
+            send_response({
+                "id": req_id,
+                "success": result.get("success", True),
+                "data": result,
+            })
+            return
+
         # UNRECOGNIZED ACTION
         send_response({
             "id": req_id,

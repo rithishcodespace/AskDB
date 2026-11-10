@@ -114,6 +114,10 @@ class SQLGuard:
             SQLValidationResult containing validation status, extracted AST metadata, or errors.
         """
         target_dialect = dialect or self.default_dialect
+        if target_dialect:
+            d_lower = str(target_dialect).strip().lower()
+            if d_lower in ("postgresql", "pgsql"):
+                target_dialect = "postgres"
 
         # 1. Empty query check
         if not sql or not sql.strip():
@@ -288,11 +292,17 @@ class SQLGuard:
         Returns:
             Transpiled SQL string with appropriate LIMIT attached.
         """
-        validation = self.validate(sql, dialect)
+        target_dialect = dialect or self.default_dialect
+        if target_dialect:
+            d_lower = str(target_dialect).strip().lower()
+            if d_lower in ("postgresql", "pgsql"):
+                target_dialect = "postgres"
+
+        validation = self.validate(sql, target_dialect)
         if not validation.allowed:
             raise ValueError(f"Cannot enforce limit on invalid SQL: {validation.message}")
 
-        parsed = sqlglot.parse_one(sql.strip().rstrip(";"), read=dialect)
+        parsed = sqlglot.parse_one(sql.strip().rstrip(";"), read=target_dialect)
         if not parsed:
             raise ValueError("Cannot enforce limit on empty or unparseable SQL.")
 

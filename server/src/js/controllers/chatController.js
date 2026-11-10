@@ -159,21 +159,43 @@ const queryChat = async (req, res, next) => {
       });
     }
 
-    // Input allowed -> Proceed with RAG schema retrieval and MCP tools!
-    // Call retriever.py via Python worker IPC to retrieve relevant schema documents
+    // Input allowed -> Proceed with RAG schema retrieval and LangGraph ReAct Agent!
     let ragResult = null;
-    try {
-      ragResult = await pythonWorker.retrieveSchema(prompt, {
-        userId,
-        connectionId,
-        topK: req.body?.top_k || req.body?.topK || 5,
-      });
-    } catch (ragErr) {
-      console.warn(`[chatController] RAG schema retrieval notice: ${ragErr.message}`);
+    let agentResult = null;
+
+    if (connectionId) {
+      // Full LangGraph ReAct Agent Workflow (Analysis -> RAG -> ReAct -> SQL -> AST Guard -> Execution -> Answer -> Viz -> Output Guard)
+      try {
+        agentResult = await pythonWorker.runAgent(prompt, {
+          userId,
+          connectionId,
+          maxRetries: 3,
+          maxReactSteps: 3,
+        });
+      } catch (agentErr) {
+        console.warn(`[chatController] LangGraph ReAct agent execution notice: ${agentErr.message}`);
+      }
     }
 
-    const retrievedDocs = ragResult?.documents || [];
+    // Call retriever.py via Python worker IPC if agent was not invoked or did not retrieve docs
+    if (!agentResult || !agentResult.retrieved_documents) {
+      try {
+        ragResult = await pythonWorker.retrieveSchema(prompt, {
+          userId,
+          connectionId,
+          topK: req.body?.top_k || req.body?.topK || 5,
+        });
+      } catch (ragErr) {
+        console.warn(`[chatController] RAG schema retrieval notice: ${ragErr.message}`);
+      }
+    }
+
+    const retrievedDocs =
+      agentResult?.retrieved_documents ||
+      ragResult?.documents ||
+      [];
     const schemaContext =
+      agentResult?.schema_context ||
       ragResult?.schema_context ||
       (retrievedDocs.length > 0
         ? "Schema context loaded."
@@ -192,10 +214,21 @@ const queryChat = async (req, res, next) => {
       executionTimeMs,
     };
 
+    // If ReAct agent executed with active connection, attach agent output fields
+    if (agentResult) {
+      if (agentResult.sql !== undefined) responseData.sql = agentResult.sql;
+      if (agentResult.columns !== undefined) responseData.columns = agentResult.columns;
+      if (agentResult.rows !== undefined) responseData.rows = agentResult.rows;
+      if (agentResult.answer !== undefined) responseData.answer = agentResult.answer;
+      if (agentResult.textResult !== undefined) responseData.textResult = agentResult.textResult;
+      if (agentResult.visualization !== undefined) responseData.visualization = agentResult.visualization;
+      if (agentResult.status !== undefined) responseData.status = agentResult.status;
+    }
+
     return res.status(200).json({
       success: true,
       data: responseData,
-      // Direct top-level fields for easy inspection in Postman
+      // Direct top-level fields for easy inspection in Postman and clients
       query: responseData.query,
       prompt: responseData.prompt,
       connectionId: responseData.connectionId,
@@ -204,6 +237,13 @@ const queryChat = async (req, res, next) => {
       documents: retrievedDocs,
       scores: responseData.scores,
       count: retrievedDocs.length,
+      sql: responseData.sql,
+      columns: responseData.columns,
+      rows: responseData.rows,
+      answer: responseData.answer,
+      textResult: responseData.textResult,
+      visualization: responseData.visualization,
+      status: responseData.status,
       executionTimeMs,
     });
   } catch (error) {

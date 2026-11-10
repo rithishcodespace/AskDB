@@ -1,0 +1,243 @@
+"""AskDB LangGraph ReAct Agent Workflow.
+
+Assembles and compiles the full LangGraph state graph connecting:
+1. Question Analysis & Intent Detection
+2. RAG Hybrid Schema Retrieval
+3. ReAct Tool Invocation & Observation Loop (MCP)
+4. SQL Generation & Dialect Targeting
+5. SQLGlot AST Validation & Security Check
+6. Self-Correction Retry Budgeting
+7. Read-Only Query Execution via MCP
+8. Result Analysis, Natural Language Answer & Visualization Configuration
+9. Output Guardrail Sanitization
+"""
+
+import logging
+from typing import Any, Dict, Optional, cast
+
+from langgraph.graph import END, START, StateGraph
+
+from .nodes import (
+    analyze_question,
+    analyze_query_results,
+    capture_database_error,
+    capture_validation_errors,
+    execute_readonly_sql,
+    execute_tool_node,
+    generate_natural_language_answer,
+    generate_sql_query,
+    generate_visualization_config,
+    observe_and_update,
+    react_reason_and_decide,
+    request_user_clarification,
+    retrieve_schema_context,
+    return_error_response,
+    sanitize_final_response,
+    self_correction,
+    understand_intent,
+    validate_sql_security,
+)
+from .state import AgentState
+
+logger = logging.getLogger("AskDBGraph")
+
+
+# ---------------------------------------------------------------------------
+# Routing Functions (Conditional Edges)
+# ---------------------------------------------------------------------------
+def route_react_decision(state: AgentState) -> str:
+    """Route from ReAct reasoning: need tool, clarify, or generate SQL."""
+    action = state.get("next_action")
+    if action == "need_tool":
+        return "execute_tool"
+    elif action == "clarify":
+        return "request_clarification"
+    return "generate_sql"
+
+
+def route_validation_passed(state: AgentState) -> str:
+    """Route based on SQLGlot AST validation result."""
+    if state.get("validation_passed"):
+        return "execute_sql"
+    return "capture_val_error"
+
+
+def route_execution_passed(state: AgentState) -> str:
+    """Route based on database execution outcome."""
+    if state.get("execution_passed"):
+        return "analyze_results"
+    return "capture_db_error"
+
+
+def route_retry_budget(state: AgentState) -> str:
+    """Route based on remaining self-correction retry attempts."""
+    retries = state.get("retry_count", 0)
+    max_retries = state.get("max_retries", 3)
+    if retries < max_retries:
+        return "self_correct"
+    return "return_error"
+
+
+# ---------------------------------------------------------------------------
+# StateGraph Assembly
+# ---------------------------------------------------------------------------
+def build_askdb_graph() -> Any:
+    """Construct and compile the AskDB ReAct agent workflow."""
+    workflow = StateGraph(cast(Any, AgentState))
+
+    # 1. Add All Nodes
+    workflow.add_node("analyze_question", analyze_question)
+    workflow.add_node("understand_intent", understand_intent)
+    workflow.add_node("retrieve_schema", retrieve_schema_context)
+    workflow.add_node("react_decide", react_reason_and_decide)
+    workflow.add_node("execute_tool", execute_tool_node)
+    workflow.add_node("observe_tool", observe_and_update)
+    workflow.add_node("request_clarification", request_user_clarification)
+    workflow.add_node("generate_sql", generate_sql_query)
+    workflow.add_node("validate_sql", validate_sql_security)
+    workflow.add_node("capture_val_error", capture_validation_errors)
+    workflow.add_node("self_correct", self_correction)
+    workflow.add_node("execute_sql", execute_readonly_sql)
+    workflow.add_node("capture_db_error", capture_database_error)
+    workflow.add_node("analyze_results", analyze_query_results)
+    workflow.add_node("generate_answer", generate_natural_language_answer)
+    workflow.add_node("generate_viz", generate_visualization_config)
+    workflow.add_node("return_error", return_error_response)
+    workflow.add_node("sanitize_output", sanitize_final_response)
+
+    # 2. Add Fixed Edges
+    workflow.add_edge(START, "analyze_question")
+    workflow.add_edge("analyze_question", "understand_intent")
+    workflow.add_edge("understand_intent", "retrieve_schema")
+    workflow.add_edge("retrieve_schema", "react_decide")
+
+    # 3. ReAct Decision Conditional Edge
+    workflow.add_conditional_edges(
+        "react_decide",
+        route_react_decision,
+        {
+            "execute_tool": "execute_tool",
+            "request_clarification": "request_clarification",
+            "generate_sql": "generate_sql",
+        },
+    )
+
+    # ReAct Tool Loop
+    workflow.add_edge("execute_tool", "observe_tool")
+    workflow.add_edge("observe_tool", "react_decide")
+
+    # Ambiguity clarification terminates via output sanitizer
+    workflow.add_edge("request_clarification", "sanitize_output")
+
+    # 4. SQL Generation & Validation
+    workflow.add_edge("generate_sql", "validate_sql")
+
+    # 5. Validation Passed Conditional Edge
+    workflow.add_conditional_edges(
+        "validate_sql",
+        route_validation_passed,
+        {
+            "execute_sql": "execute_sql",
+            "capture_val_error": "capture_val_error",
+        },
+    )
+
+    # 6. Retry Budget Conditional Edge (Validation Failures)
+    workflow.add_conditional_edges(
+        "capture_val_error",
+        route_retry_budget,
+        {
+            "self_correct": "self_correct",
+            "return_error": "return_error",
+        },
+    )
+
+    # Self-Correction loops back to SQL Generation
+    workflow.add_edge("self_correct", "generate_sql")
+
+    # 7. Database Execution Passed Conditional Edge
+    workflow.add_conditional_edges(
+        "execute_sql",
+        route_execution_passed,
+        {
+            "analyze_results": "analyze_results",
+            "capture_db_error": "capture_db_error",
+        },
+    )
+
+    # Retry Budget Conditional Edge (Database Execution Failures)
+    workflow.add_conditional_edges(
+        "capture_db_error",
+        route_retry_budget,
+        {
+            "self_correct": "self_correct",
+            "return_error": "return_error",
+        },
+    )
+
+    # 8. Result Synthesis & Visualization Flow
+    workflow.add_edge("analyze_results", "generate_answer")
+    workflow.add_edge("generate_answer", "generate_viz")
+    workflow.add_edge("generate_viz", "sanitize_output")
+
+    # 9. Error Response Flow
+    workflow.add_edge("return_error", "sanitize_output")
+
+    # 10. Final Sanitized Output to End
+    workflow.add_edge("sanitize_output", END)
+
+    return workflow
+
+
+# Pre-compile the app instance
+askdb_graph_app = build_askdb_graph().compile()
+
+
+def run_agent(
+    question: str,
+    user_id: str = "default_user",
+    connection_id: Optional[str] = None,
+    max_retries: int = 3,
+    max_react_steps: int = 3,
+) -> Dict[str, Any]:
+    """Execute the AskDB LangGraph ReAct agent workflow on a user question.
+
+    Args:
+        question: User's natural language question.
+        user_id: Authenticated user ID.
+        connection_id: Optional database connection ID.
+        max_retries: Maximum self-correction retry budget.
+        max_react_steps: Maximum MCP tool calls in ReAct loop.
+
+    Returns:
+        Structured dictionary containing answer, sql, rows, columns, visualization, and metadata.
+    """
+    initial_state: AgentState = {
+        "question": question,
+        "user_id": str(user_id),
+        "connection_id": str(connection_id) if connection_id is not None else None,
+        "dialect": "postgresql",
+        "react_step_count": 0,
+        "max_react_steps": max_react_steps,
+        "retry_count": 0,
+        "max_retries": max_retries,
+        "messages": [],
+    }
+
+    try:
+        final_state = askdb_graph_app.invoke(initial_state)
+        return final_state.get("final_response") or {}
+    except Exception as exc:
+        logger.error(f"Error during LangGraph agent execution: {exc}")
+        return {
+            "success": False,
+            "status": "error",
+            "answer": f"Agent encountered an error while processing query: {str(exc)}",
+            "textResult": f"Agent encountered an error while processing query: {str(exc)}",
+            "sql": None,
+            "columns": [],
+            "rows": [],
+            "visualization": None,
+            "error": str(exc),
+        }
+
