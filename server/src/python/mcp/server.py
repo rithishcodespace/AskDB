@@ -6,17 +6,22 @@ from the four tool modules, and exposes them via Streamable HTTP transport at /m
 
 import os
 import sys
-from fastmcp import FastMCP
 
-# Ensure src/python directory is in sys.path so database_engine can be resolved
+# Ensure src/python directory is in sys.path and avoid local 'mcp' shadowing official 'mcp'
 _CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 _PYTHON_ROOT = os.path.dirname(_CURRENT_DIR)
+
+if sys.path and os.path.abspath(sys.path[0]) == _CURRENT_DIR:
+    sys.path.pop(0)
+
 if _PYTHON_ROOT not in sys.path:
     sys.path.insert(0, _PYTHON_ROOT)
 
 import mcp as _official_mcp
 if _CURRENT_DIR not in _official_mcp.__path__:
     _official_mcp.__path__.insert(0, _CURRENT_DIR)
+
+from fastmcp import FastMCP
 
 if __name__ == "__main__" and (__package__ is None or __package__ == ""):
     __package__ = "mcp"

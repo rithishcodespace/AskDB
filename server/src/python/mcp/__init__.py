@@ -20,6 +20,7 @@ if _parent_dir in sys.path:
     sys.path.remove(_parent_dir)
     _removed = True
 
+_local_mod = sys.modules.pop("mcp", None)
 try:
     import mcp as _official_mcp
     if _current_dir not in _official_mcp.__path__:
@@ -29,7 +30,7 @@ except Exception:
     __path__ = pkgutil.extend_path(__path__, __name__)
 finally:
     if _removed and _parent_dir not in sys.path:
-        sys.path.insert(1, _parent_dir)
+        sys.path.insert(0, _parent_dir)
 
 # Expose AskDB MCP database tools
 from .tools.connection import get_database_info, test_connection
