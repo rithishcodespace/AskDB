@@ -90,7 +90,7 @@ connectDb()
         // Start daily 12:00 schema extraction cron worker
         startSchemaCronWorker();
 
-        const server = app.listen(PORT, () => {
+        const server = app.listen(PORT, "0.0.0.0", () => {
             console.log(`server is running on http://${process.env.HOST}:${PORT}`);
         });
 

@@ -1,5 +1,6 @@
+
 #!/usr/bin/env bash
-set -eo pipefail
+set -uo pipefail
 
 echo "=================================================="
 echo " Starting AskDB Backend on Render"
@@ -10,55 +11,87 @@ echo "=================================================="
 
 export PYTHONPATH="${PYTHONPATH:-/app/src/python}"
 export PYTHONUNBUFFERED=1
-export MCP_SERVER_URL="${MCP_SERVER_URL:-http://127.0.0.1:8001/mcp}"
+export MCP_SERVER_URL="${MCP_SERVER_URL:-http://127.0.0.1:${MCP_PORT:-8001}/mcp}"
 
-# Graceful cleanup handler for SIGTERM and SIGINT
+MCP_PID=""
+NODE_PID=""
+SHUTTING_DOWN=0
+
 cleanup() {
-  echo "==> [AskDB] Shutdown signal received. Terminating services cleanly..."
-  if [ -n "$MCP_PID" ]; then
-    kill -TERM "$MCP_PID" 2>/dev/null || true
-  fi
-  if [ -n "$NODE_PID" ]; then
-    kill -TERM "$NODE_PID" 2>/dev/null || true
-  fi
-  wait 2>/dev/null || true
-  echo "==> [AskDB] All services stopped."
-  exit 0
+    if [ "$SHUTTING_DOWN" -eq 1 ]; then
+        return
+    fi
+
+    SHUTTING_DOWN=1
+
+    echo "==> [AskDB] Shutting down services..."
+
+    for PID in "$NODE_PID" "$MCP_PID"; do
+        if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+            kill -TERM "$PID" 2>/dev/null || true
+        fi
+    done
+
+    for PID in "$NODE_PID" "$MCP_PID"; do
+        if [ -n "$PID" ]; then
+            wait "$PID" 2>/dev/null || true
+        fi
+    done
+
+    echo "==> [AskDB] Shutdown complete."
 }
 
 trap cleanup SIGTERM SIGINT
 
-# 1. Start FastMCP Server in the background
-echo "==> [AskDB] Launching FastMCP Server on 127.0.0.1:${MCP_PORT:-8001}..."
+# 1. Start FastMCP
+echo "==> [AskDB] Starting FastMCP..."
+
 python3 -u src/python/mcp/server.py &
 MCP_PID=$!
 
-# 2. Wait for FastMCP Server to be ready
-echo "==> [AskDB] Verifying FastMCP socket availability..."
+# 2. Wait for FastMCP readiness
 MCP_READY=0
-for i in {1..20}; do
-  if python3 -c "import socket; s = socket.socket(); s.settimeout(1); s.connect(('127.0.0.1', ${MCP_PORT:-8001})); s.close()" 2>/dev/null; then
-    MCP_READY=1
-    break
-  fi
-  sleep 0.5
+
+for i in {1..30}; do
+
+    if ! kill -0 "$MCP_PID" 2>/dev/null; then
+        echo "ERROR: FastMCP process exited unexpectedly."
+        wait "$MCP_PID"
+        exit 1
+    fi
+
+    if python3 -c "
+import socket
+s = socket.socket()
+s.settimeout(1)
+s.connect(('127.0.0.1', ${MCP_PORT:-8001}))
+s.close()
+" 2>/dev/null; then
+        MCP_READY=1
+        break
+    fi
+
+    sleep 1
 done
 
-if [ "$MCP_READY" -eq 1 ]; then
-  echo "==> [AskDB] FastMCP Server is ready at http://127.0.0.1:${MCP_PORT:-8001}/mcp"
-else
-  echo "==> [AskDB] FastMCP Server process started (PID: $MCP_PID), proceeding..."
+if [ "$MCP_READY" -ne 1 ]; then
+    echo "ERROR: FastMCP failed to become ready."
+    exit 1
 fi
 
-# 3. Start Express.js Server in the foreground
-echo "==> [AskDB] Launching Express.js API Server on port ${PORT:-3000}..."
+echo "==> [AskDB] FastMCP ready."
+
+# 3. Start Express
+echo "==> [AskDB] Starting Express API..."
+
 node src/js/server.js &
 NODE_PID=$!
 
-# Wait for either service to exit (if one crashes, container restarts)
+# 4. Monitor both processes
 wait -n "$NODE_PID" "$MCP_PID"
 EXIT_CODE=$?
 
-cleanup
-exit $EXIT_CODE
+echo "ERROR: A backend process exited with code $EXIT_CODE"
 
+cleanup
+exit "$EXIT_CODE"
