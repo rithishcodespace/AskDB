@@ -35,7 +35,8 @@ import {
   EyeOff,
   Info,
   Code2,
-  FileText
+  FileText,
+  Loader2
 } from 'lucide-react';
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
@@ -827,6 +828,7 @@ export default function WorkspacePage({ user, onLogout }) {
 
   // Chat & Query State
   const [inputQuestion, setInputQuestion] = useState('');
+  const [isGenerating, setIsGenerating] = useState(false);
   const [chatHistory, setChatHistory] = useState(() => {
     if (window.location.hash.includes('chat=demo') || window.location.hash.includes('chat=paginated')) {
       return [
@@ -1110,59 +1112,37 @@ export default function WorkspacePage({ user, onLogout }) {
     ]);
   };
 
-  const executeQuestion = async (queryText) => {
-    const text = (queryText || '').trim();
-    if (!text) return;
-    setInputQuestion('');
+  const executeQuestion = async (text) => {
+    if (!text || !text.trim() || isGenerating) return;
+    const cleanText = text.trim();
+    setIsGenerating(true);
 
-    const qLower = text.toLowerCase();
-    let sql = `SELECT department, AVG(salary) AS average_salary, COUNT(*) AS headcount, location\nFROM employees\nGROUP BY department, location\nORDER BY average_salary DESC;`;
-    let cols = ['department', 'average_salary', 'headcount', 'location'];
-    let rows = [
-      ['Engineering', '$128,450', '52', 'San Francisco, CA'],
-      ['Product & Design', '$118,200', '24', 'New York, NY'],
-      ['Sales & Growth', '$105,760', '38', 'Austin, TX'],
-      ['Marketing', '$94,200', '19', 'Chicago, IL'],
-      ['Finance & Ops', '$91,500', '15', 'Boston, MA'],
-      ['Customer Success', '$78,400', '28', 'Remote'],
-      ['Human Resources', '$76,800', '12', 'Seattle, WA'],
-      ['Legal & Compliance', '$135,000', '6', 'Washington, DC']
-    ];
+    const tempId = `query-${Date.now()}`;
+    const pendingQuery = {
+      id: tempId,
+      question: cleanText,
+      isLoading: true, // Key flag for generation wait animation
+      time: 'Generating...',
+      sql: null,
+      columns: [],
+      rows: [],
+      textResult: null,
+      visualization: null,
+    };
 
-    if (qLower.includes('customer') || qLower.includes('revenue')) {
-      sql = `SELECT company, country, SUM(total_amount) AS revenue, COUNT(o.id) AS orders_count\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nGROUP BY company, country\nORDER BY revenue DESC;`;
-      cols = ['company', 'country', 'revenue', 'orders_count'];
-      rows = [
-        ['Acme Corp', 'United States', '$482,900', '142'],
-        ['Globex Inc', 'Germany', '$340,120', '98'],
-        ['Soylent Corp', 'United Kingdom', '$289,450', '85'],
-        ['Initech Ltd', 'Canada', '$245,600', '74'],
-        ['Umbrella Corp', 'Japan', '$210,300', '63'],
-        ['Stark Industries', 'United States', '$195,800', '59'],
-        ['Wayne Enterprises', 'United States', '$182,400', '51'],
-        ['Cyberdyne Systems', 'Germany', '$164,200', '48'],
-        ['Hooli Inc', 'United States', '$148,900', '42'],
-        ['Massive Dynamic', 'United Kingdom', '$135,400', '39'],
-        ['Pied Piper', 'United States', '$121,000', '35'],
-        ['Dunder Mifflin', 'United States', '$98,500', '28']
-      ];
-    } else if (qLower.includes('count') || qLower.includes('employee')) {
-      sql = `SELECT department, COUNT(*) AS employee_count, ROUND(AVG(years_experience), 1) AS avg_exp\nFROM employees\nGROUP BY department\nORDER BY employee_count DESC;`;
-      cols = ['department', 'employee_count', 'avg_exp'];
-      rows = [
-        ['Engineering', '52', '4.8 yrs'],
-        ['Sales & Business Dev', '38', '3.5 yrs'],
-        ['Customer Support', '28', '2.4 yrs'],
-        ['Product Management', '24', '5.2 yrs'],
-        ['Marketing', '19', '3.1 yrs'],
-        ['Operations', '16', '4.0 yrs'],
-        ['Finance', '15', '5.5 yrs'],
-        ['Human Resources', '12', '4.2 yrs']
-      ];
-    }
+    // 1. Immediately render user question and generation animation in UI!
+    setChatHistory((prev) => [...prev, pendingQuery]);
 
+    setTimeout(() => {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 40);
+
+    let sql = null;
+    let cols = [];
+    let rows = [];
     let latency = '14ms';
     let textResult = null;
+    let vizConfig = null;
 
     try {
       const headers = { 'Content-Type': 'application/json' };
@@ -1172,12 +1152,13 @@ export default function WorkspacePage({ user, onLogout }) {
         headers,
         credentials: 'include',
         body: JSON.stringify({
-          prompt: text,
+          prompt: cleanText,
           connectionId: connectedDb?.id || connectedDb?.dbId || null
         })
       });
       if (res.status === 401) {
         if (onLogout) onLogout();
+        setIsGenerating(false);
         return;
       }
       if (res.ok) {
@@ -1199,6 +1180,7 @@ export default function WorkspacePage({ user, onLogout }) {
           } else if (typeof json.data.rows === 'string') {
             textResult = json.data.rows;
           }
+          if (json.data.visualization) vizConfig = json.data.visualization;
           if (json.data.executionTimeMs) latency = `${json.data.executionTimeMs}ms`;
         }
       } else {
@@ -1214,40 +1196,57 @@ export default function WorkspacePage({ user, onLogout }) {
         if (errorJson.executionTimeMs) latency = `${errorJson.executionTimeMs}ms`;
       }
     } catch (e) {
-      // Fallback kept optimistic
+      textResult = 'Network or connection error. Please try again.';
+    } finally {
+      setIsGenerating(false);
     }
 
-    const newQuery = {
-      id: Date.now().toString(),
-      question: text,
-      sql,
-      time: latency,
-      columns: cols,
-      rows,
-      textResult
-    };
+    // 2. Update the pending query with the final response
+    setChatHistory((prev) =>
+      prev.map((item) =>
+        item.id === tempId
+          ? {
+              ...item,
+              isLoading: false,
+              sql,
+              time: latency,
+              columns: cols,
+              rows,
+              textResult,
+              visualization: vizConfig,
+            }
+          : item
+      )
+    );
 
-    setChatHistory(prev => [...prev, newQuery]);
-    setHistoryList(prev => [
+    // 3. Add to query history list
+    setHistoryList((prev) => [
       {
         id: `hist-${Date.now()}`,
-        prompt: text,
+        prompt: cleanText,
         sql,
         time: 'Just now',
         latency,
-        status: 'Success',
+        status: sql || (Array.isArray(rows) && rows.length > 0) ? 'Success' : (textResult ? 'Notice' : 'Failed'),
         columns: cols,
         rows,
         textResult,
-        text_result: textResult
+        text_result: textResult,
       },
-      ...prev
+      ...prev,
     ]);
+
+    setTimeout(() => {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 60);
   };
 
   const handleSendQuestion = (e) => {
     e.preventDefault();
-    executeQuestion(inputQuestion);
+    if (!inputQuestion.trim() || isGenerating) return;
+    const q = inputQuestion;
+    setInputQuestion('');
+    executeQuestion(q);
   };
 
   const unreadCount = notifications.filter(n => n.unread).length;
@@ -1614,10 +1613,13 @@ export default function WorkspacePage({ user, onLogout }) {
                       ].map((suggestion, idx) => (
                         <button
                           key={idx}
+                          disabled={isGenerating}
                           onClick={() => {
+                            if (isGenerating) return;
+                            setInputQuestion('');
                             executeQuestion(suggestion);
                           }}
-                          className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-[13px] font-semibold text-slate-700 shadow-2xs hover:border-purple-300 hover:bg-purple-50/40 hover:text-purple-700 transition-all cursor-pointer"
+                          className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-[13px] font-semibold text-slate-700 shadow-2xs hover:border-purple-300 hover:bg-purple-50/40 hover:text-purple-700 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           "{suggestion}"
                         </button>
@@ -1666,13 +1668,44 @@ export default function WorkspacePage({ user, onLogout }) {
 
                     {/* AI Response Block: Swaps between Result Table and SQL Query */}
                     <div className="flex items-start gap-3 max-w-[92%]">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-purple-700 text-white shadow-xs">
+                      <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-purple-700 text-white shadow-xs ${item.isLoading ? 'ring-4 ring-purple-100 animate-pulse' : ''}`}>
                         <DbDiscsIcon size={16} />
                       </div>
 
                       <div className="flex-1 space-y-3">
-                        {/* Header Row: Title & Action Button */}
-                        {getViewMode(item.id) === 'result' ? (
+                        {item.isLoading ? (
+                          /* ChatGPT-style Thinking & Generation Wait Animation */
+                          <div className="rounded-2xl border border-purple-100/90 bg-gradient-to-r from-purple-50/70 via-slate-50/40 to-purple-50/30 p-4 shadow-2xs space-y-3 transition-all animate-in fade-in duration-300">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-purple-100 text-purple-700 text-[11.5px] font-bold">
+                                  <Sparkles size={12} className="text-purple-600 animate-spin" style={{ animationDuration: '3s' }} />
+                                  <span>Thinking & generating...</span>
+                                </span>
+                                <span className="text-[12px] text-slate-400 font-medium hidden sm:inline">
+                                  Retrieving schema & validating SQL
+                                </span>
+                              </div>
+
+                              {/* ChatGPT 3-dot bouncing wave typing indicator */}
+                              <div className="flex items-center gap-1 px-1.5 py-0.5">
+                                <span className="h-2 w-2 rounded-full bg-purple-600 animate-bounce [animation-delay:-0.3s]"></span>
+                                <span className="h-2 w-2 rounded-full bg-purple-600 animate-bounce [animation-delay:-0.15s]"></span>
+                                <span className="h-2 w-2 rounded-full bg-purple-600 animate-bounce"></span>
+                              </div>
+                            </div>
+
+                            {/* Shimmer skeleton lines simulating incoming response */}
+                            <div className="space-y-2 pt-1">
+                              <div className="h-3.5 bg-gradient-to-r from-purple-200/50 via-slate-200/60 to-purple-200/50 rounded-full w-4/5 animate-pulse"></div>
+                              <div className="h-3 bg-gradient-to-r from-purple-100/60 via-slate-100 to-purple-100/60 rounded-full w-3/5 animate-pulse [animation-delay:0.2s]"></div>
+                              <div className="h-3 bg-gradient-to-r from-purple-100/40 via-slate-100/60 to-purple-100/40 rounded-full w-2/5 animate-pulse [animation-delay:0.4s]"></div>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            {/* Header Row: Title & Action Button */}
+                            {getViewMode(item.id) === 'result' ? (
                           <div className="flex items-center justify-between gap-3">
                             <p className="text-[13.5px] font-semibold text-slate-800">
                               Here's the result:
@@ -1923,7 +1956,8 @@ export default function WorkspacePage({ user, onLogout }) {
                             </div>
                           </div>
                         )}
-
+                        </>
+                      )}
                       </div>
                     </div>
 
@@ -1944,16 +1978,29 @@ export default function WorkspacePage({ user, onLogout }) {
                   >
                     <input
                       type="text"
+                      disabled={isGenerating}
                       value={inputQuestion}
                       onChange={(e) => setInputQuestion(e.target.value)}
-                      placeholder={connectedDb ? `Ask anything about ${connectedDb.name}... (e.g. 'Show total revenue this quarter')` : "Ask your data in plain English..."}
-                      className="w-full bg-transparent px-3 py-2 text-[14px] text-slate-800 placeholder-slate-400 focus:outline-none"
+                      placeholder={
+                        isGenerating
+                          ? 'AskDB is analyzing your question & generating response...'
+                          : connectedDb
+                            ? `Ask anything about ${connectedDb.name}... (e.g. 'Show total revenue this quarter')`
+                            : 'Ask your data in plain English...'
+                      }
+                      className="w-full bg-transparent px-3 py-2 text-[14px] text-slate-800 placeholder-slate-400 focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed"
                     />
                     <button
                       type="submit"
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 active:scale-95 transition-all cursor-pointer"
+                      disabled={isGenerating || !inputQuestion.trim()}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      title={isGenerating ? 'Generating response...' : 'Send question'}
                     >
-                      <Send size={15} />
+                      {isGenerating ? (
+                        <Loader2 size={15} className="animate-spin text-white" />
+                      ) : (
+                        <Send size={15} />
+                      )}
                     </button>
                   </form>
                 </div>
