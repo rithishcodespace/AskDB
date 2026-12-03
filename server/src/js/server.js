@@ -10,6 +10,7 @@ const chatRoutes = require("./routes/chatRoutes");
 const connectionRoutes = require("./routes/connectionRoutes");
 const historyRoutes = require("./routes/historyRoutes");
 const schemaRoutes = require("./routes/schemaRoutes");
+const { router: voiceRoutes, attachVoiceWebSocketServer } = require("./routes/voice.routes");
 const {pool, connectDb} = require("./configs/database");
 const { pythonWorker } = require("./services/pythonWorker.service");
 const { startSessionCleanupWorker, stopSessionCleanupWorker } = require("./services/sessionCleanup.service");
@@ -56,6 +57,9 @@ app.use("/api/history", historyRoutes);
 // Schema Routes
 app.use("/api/schema", schemaRoutes);
 
+// Voice Transcription Routes
+app.use("/api/voice", voiceRoutes);
+
 // 404 handler for unmatched API routes
 app.use((req, res, next) => {
     if (req.path.startsWith("/api/")) {
@@ -94,11 +98,15 @@ connectDb()
             console.log(`server is running on http://${process.env.HOST}:${PORT}`);
         });
 
+        const voiceWss = attachVoiceWebSocketServer(server);
+
         const handleShutdown = () => {
             console.log("Shutting down server...");
             stopSchemaCronWorker();
             stopSessionCleanupWorker();
             pythonWorker.stop();
+            voiceWss.clients.forEach((client) => client.terminate());
+            voiceWss.close();
             server.close(() => {
                 pool.end().finally(() => process.exit(0));
             });

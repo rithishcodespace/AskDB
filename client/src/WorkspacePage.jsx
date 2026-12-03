@@ -36,7 +36,9 @@ import {
   Info,
   Code2,
   FileText,
-  Loader2
+  Loader2,
+  Mic,
+  Square
 } from 'lucide-react';
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
@@ -44,6 +46,7 @@ import SchemaVisualizer from './SchemaVisualizer';
 import QueryChart from './components/visualization/QueryChart';
 import ResponseRenderer from './components/chat/ResponseRenderer';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
+import { useVoiceQuery } from './hooks/useVoiceQuery';
 
 // Stylized AskDB C-Ring Gradient Logo matching Landing Page & Auth Page
 const AskDBIcon = ({ size = 28 }) => (
@@ -844,6 +847,17 @@ export default function WorkspacePage({ user, onLogout }) {
   // Chat & Query State
   const [inputQuestion, setInputQuestion] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const chatInputRef = useRef(null);
+
+  const voiceQuery = useVoiceQuery({
+    apiUrl: API_URL,
+    onTranscriptReady: (transcript) => {
+      setInputQuestion((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+      setTimeout(() => {
+        chatInputRef.current?.focus();
+      }, 30);
+    },
+  });
   const [chatHistory, setChatHistory] = useState(() => {
     if (window.location.hash.includes('chat=demo') || window.location.hash.includes('chat=paginated')) {
       return [
@@ -1759,11 +1773,83 @@ export default function WorkspacePage({ user, onLogout }) {
               {/* Bottom Natural Language Query Input pinned at bottom with centered max-w-[960px] */}
               <div className="w-full shrink-0 bg-white px-4 sm:px-6 lg:px-8 pb-6 pt-2">
                 <div className="mx-auto max-w-[960px]">
+                  {voiceQuery.error && (
+                    <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle size={14} className="shrink-0 text-red-500" />
+                        <span>{voiceQuery.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={voiceQuery.clearError}
+                        className="rounded-md p-0.5 text-red-500 hover:bg-red-100 hover:text-red-700 cursor-pointer"
+                        title="Dismiss"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  )}
+
+                  {voiceQuery.isListening && (
+                    <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-indigo-50/70 px-3.5 py-2 text-[12.5px]">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span className="relative flex h-2.5 w-2.5 shrink-0">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+                          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500" />
+                        </span>
+                        <span className="font-semibold text-indigo-700 shrink-0">
+                          {voiceQuery.status === 'connecting'
+                            ? 'Connecting mic...'
+                            : voiceQuery.status === 'transcribing'
+                              ? 'Transcribing...'
+                              : 'Listening...'}
+                        </span>
+                        <div className="truncate text-[13px]">
+                          {voiceQuery.finalSegments.length > 0 && (
+                            <span className="text-slate-800 font-medium">
+                              {voiceQuery.finalSegments.join(' ')}{' '}
+                            </span>
+                          )}
+                          {voiceQuery.interimTranscript ? (
+                            <span className="text-slate-500 italic">
+                              {voiceQuery.interimTranscript}
+                            </span>
+                          ) : (
+                            voiceQuery.finalSegments.length === 0 && (
+                              <span className="text-slate-400">
+                                Speak your database question...
+                              </span>
+                            )
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={voiceQuery.stopRecording}
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-indigo-700 transition-colors cursor-pointer"
+                        >
+                          <Square size={10} className="fill-current" />
+                          <span>Done</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={voiceQuery.cancelRecording}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11.5px] font-medium text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer"
+                        >
+                          <X size={12} />
+                          <span>Cancel</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <form 
                     onSubmit={handleSendQuestion}
-                    className="relative flex items-center rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100 transition-all"
+                    className="relative flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100 transition-all"
                   >
                     <input
+                      ref={chatInputRef}
                       type="text"
                       disabled={isGenerating}
                       value={inputQuestion}
@@ -1771,15 +1857,50 @@ export default function WorkspacePage({ user, onLogout }) {
                       placeholder={
                         isGenerating
                           ? 'AskDB is analyzing your question & generating response...'
-                          : connectedDb
-                            ? `Ask anything about ${connectedDb.name}... (e.g. 'Show total revenue this quarter')`
-                            : 'Ask your data in plain English...'
+                          : voiceQuery.isListening
+                            ? 'Listening... click Done when finished speaking'
+                            : connectedDb
+                              ? `Ask anything about ${connectedDb.name}... (e.g. 'Show total revenue this quarter')`
+                              : 'Ask your data in plain English...'
                       }
                       className="w-full bg-transparent px-3 py-2 text-[14px] text-slate-800 placeholder-slate-400 focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed"
                     />
+                    {voiceQuery.isListening ? (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={voiceQuery.stopRecording}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-500 text-white shadow-sm hover:bg-red-600 active:scale-95 transition-all cursor-pointer animate-pulse"
+                          title="Stop recording and insert transcription"
+                          aria-label="Stop recording"
+                        >
+                          <Square size={14} className="fill-current" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={voiceQuery.cancelRecording}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-700 active:scale-95 transition-all cursor-pointer"
+                          title="Cancel voice recording"
+                          aria-label="Cancel voice recording"
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isGenerating}
+                        onClick={voiceQuery.startRecording}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-indigo-50 hover:text-indigo-600 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        title="Speak your database question"
+                        aria-label="Start voice query"
+                      >
+                        <Mic size={16} />
+                      </button>
+                    )}
                     <button
                       type="submit"
-                      disabled={isGenerating || !inputQuestion.trim()}
+                      disabled={isGenerating || voiceQuery.isListening || !inputQuestion.trim()}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       title={isGenerating ? 'Generating response...' : 'Send question'}
                     >
