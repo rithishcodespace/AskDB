@@ -68,6 +68,15 @@ class EngineManager:
                     new_engine.dispose()
                 except Exception:
                     pass
+            # Ensure failed connections never leave a stale engine marked active
+            with self._lock:
+                stale = self._engines.pop(key, None)
+                self._configs.pop(key, None)
+            if stale is not None:
+                try:
+                    stale.dispose()
+                except Exception:
+                    pass
             sanitized = sanitize_error_message(e, config)
             raise ConnectionError(sanitized)
 

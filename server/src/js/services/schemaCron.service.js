@@ -17,8 +17,31 @@ function getMsUntilNext12() {
   return next12.getTime() - now.getTime();
 }
 
+function isPlaceholderOrInvalidHost(conn) {
+  const type = String(conn.type || "").toLowerCase();
+  if (type === "sqlite") return false;
+
+  const host = String(conn.host || "").trim().toLowerCase();
+  if (!host) return true;
+  if (
+    host === "example.com" ||
+    host.endsWith(".example.com") ||
+    host.endsWith(".example.org") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (
+    process.env.NODE_ENV === "production" &&
+    (host === "localhost" || host === "127.0.0.1" || host === "::1")
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Executes schema extraction and live catalog refresh for database connections.
+ * Executes schema extraction and live catalog refresh for active database connections.
  * Triggered automatically once a day at 12:00.
  */
 async function runDailySchemaExtraction() {
@@ -37,23 +60,67 @@ async function runDailySchemaExtraction() {
     const results = [];
 
     for (const conn of connections) {
+      if (isPlaceholderOrInvalidHost(conn)) {
+        results.push({
+          connectionId: conn.id,
+          database: conn.database_name,
+          success: false,
+          skipped: true,
+          reason: "Skipped placeholder or local-only host",
+        });
+        continue;
+      }
+
       try {
-        const config = {
-          type: conn.type,
-          host: conn.host,
-          port: conn.port,
-          database_name: conn.database_name,
-          username: conn.username,
-          password: conn.password,
-          ssl: conn.ssl,
-          pooling: conn.pooling,
-          filePath: conn.host,
-        };
+        const statusRes = await pythonWorker
+          .getConnectionStatus(conn.user_id, conn.id)
+          .catch(() => null);
+        let isActive = Boolean(
+          statusRes?.active || statusRes?.is_active || statusRes?.status === "Active"
+        );
 
-        // Ensure engine is active in Python worker
-        await pythonWorker.createEngine(conn.user_id, conn.id, config).catch(() => null);
+        if (!isActive) {
+          const config = {
+            type: conn.type,
+            host: conn.host,
+            port: conn.port,
+            database_name: conn.database_name,
+            username: conn.username,
+            password: conn.password,
+            ssl: conn.ssl,
+            pooling: conn.pooling,
+            filePath: conn.host,
+          };
 
-        // Run live schema extraction via FastMCP tools
+          const createRes = await pythonWorker
+            .createEngine(conn.user_id, conn.id, config)
+            .catch((err) => ({ success: false, error: err.message }));
+
+          if (!createRes || createRes.success === false) {
+            results.push({
+              connectionId: conn.id,
+              database: conn.database_name,
+              success: false,
+              skipped: true,
+              reason: createRes?.error || "Connection inactive or unreachable",
+            });
+            continue;
+          }
+          isActive = true;
+        }
+
+        if (!isActive) {
+          results.push({
+            connectionId: conn.id,
+            database: conn.database_name,
+            success: false,
+            skipped: true,
+            reason: "Connection inactive",
+          });
+          continue;
+        }
+
+        // Run live schema extraction via FastMCP tools only when engine is active
         const schemaRes = await pythonWorker.extractSchema(conn.user_id, conn.id, { enrich: false });
         results.push({
           connectionId: conn.id,
