@@ -33,7 +33,13 @@ function buildVoiceWebSocketUrl(apiUrl) {
  * Real-time Speech-to-Text voice query hook using MediaRecorder + Deepgram Nova-3 WebSocket proxy.
  * Populates the existing chat input via onTranscriptReady without auto-submitting.
  */
-export function useVoiceQuery({ apiUrl, onTranscriptReady, language = 'en-IN' }) {
+export function useVoiceQuery({
+  apiUrl,
+  onLiveTranscript,
+  onTranscriptReady,
+  onCancel,
+  language = 'en-IN',
+}) {
   const [status, setStatus] = useState('idle'); // 'idle' | 'connecting' | 'recording' | 'transcribing' | 'completed' | 'cancelled'
   const [finalSegments, setFinalSegments] = useState([]);
   const [interimTranscript, setInterimTranscript] = useState('');
@@ -48,11 +54,15 @@ export function useVoiceQuery({ apiUrl, onTranscriptReady, language = 'en-IN' })
   const finalSegmentsRef = useRef([]);
   const interimRef = useRef('');
   const finalizeTimerRef = useRef(null);
+  const onLiveTranscriptRef = useRef(onLiveTranscript);
   const onTranscriptReadyRef = useRef(onTranscriptReady);
+  const onCancelRef = useRef(onCancel);
 
   useEffect(() => {
+    onLiveTranscriptRef.current = onLiveTranscript;
     onTranscriptReadyRef.current = onTranscriptReady;
-  }, [onTranscriptReady]);
+    onCancelRef.current = onCancel;
+  }, [onLiveTranscript, onTranscriptReady, onCancel]);
 
   const releaseMediaResources = useCallback(() => {
     if (finalizeTimerRef.current) {
@@ -270,6 +280,11 @@ export function useVoiceQuery({ apiUrl, onTranscriptReady, language = 'en-IN' })
           interimRef.current = text;
           setInterimTranscript(text);
         }
+
+        const finalText = finalSegmentsRef.current.join(' ').trim();
+        const interimText = interimRef.current.trim();
+        const combined = [finalText, interimText].filter(Boolean).join(' ').trim();
+        onLiveTranscriptRef.current?.({ finalText, interimText, combined });
         return;
       }
 
@@ -388,6 +403,7 @@ export function useVoiceQuery({ apiUrl, onTranscriptReady, language = 'en-IN' })
     setInterimTranscript('');
     setError(null);
     setStatus('cancelled');
+    onCancelRef.current?.();
   }, [cleanupAll, status]);
 
   const clearError = useCallback(() => setError(null), []);
