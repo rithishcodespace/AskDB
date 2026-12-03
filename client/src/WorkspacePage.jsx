@@ -1446,7 +1446,7 @@ export default function WorkspacePage({ user, onLogout }) {
               {/* Profile Avatar matching screenshot */}
               <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#e8f5e9] text-emerald-800 font-bold text-[11px] border border-emerald-200 shadow-2xs overflow-hidden">
                 {displayPicture ? (
-                  <img src={displayPicture} alt={displayName} className="h-full w-full object-cover" />
+                  <img src={displayPicture} alt={displayName} width={34} height={34} decoding="async" className="h-full w-full object-cover" />
                 ) : (
                   <span className="text-emerald-700">
                     {userInitials}
@@ -1571,10 +1571,10 @@ export default function WorkspacePage({ user, onLogout }) {
                   <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
                   
                   {connectedDb.type === 'PostgreSQL' && (
-                    <img src={postgresLogo} alt="PostgreSQL" className="h-[17px] w-[17px] object-contain" />
+                    <img src={postgresLogo} alt="PostgreSQL" width={17} height={17} loading="lazy" decoding="async" className="h-[17px] w-[17px] object-contain" />
                   )}
                   {connectedDb.type === 'MySQL' && (
-                    <img src={mysqlLogo} alt="MySQL" className="h-[17px] w-[17px] object-contain" />
+                    <img src={mysqlLogo} alt="MySQL" width={17} height={17} loading="lazy" decoding="async" className="h-[17px] w-[17px] object-contain" />
                   )}
                   {connectedDb.type === 'SQLite' && (
                     <SQLiteIcon size={16} />
@@ -2083,10 +2083,10 @@ export default function WorkspacePage({ user, onLogout }) {
                                 isCurrent ? 'bg-purple-100/70 border-purple-200' : 'bg-slate-50 border-slate-200/70'
                               }`}>
                                 {conn.type === 'PostgreSQL' && (
-                                  <img src={postgresLogo} alt="PostgreSQL" className="h-7 w-7 object-contain" />
+                                  <img src={postgresLogo} alt="PostgreSQL" width={28} height={28} loading="lazy" decoding="async" className="h-7 w-7 object-contain" />
                                 )}
                                 {conn.type === 'MySQL' && (
-                                  <img src={mysqlLogo} alt="MySQL" className="h-7 w-7 object-contain" />
+                                  <img src={mysqlLogo} alt="MySQL" width={28} height={28} loading="lazy" decoding="async" className="h-7 w-7 object-contain" />
                                 )}
                                 {conn.type === 'SQLite' && (
                                   <SQLiteIcon size={26} />
@@ -2161,10 +2161,10 @@ export default function WorkspacePage({ user, onLogout }) {
                       <div className="flex items-center gap-3">
                         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 border border-slate-200 shadow-2xs">
                           {selectedConnection.type === 'PostgreSQL' && (
-                            <img src={postgresLogo} alt="PostgreSQL" className="h-6 w-6 object-contain" />
+                            <img src={postgresLogo} alt="PostgreSQL" width={24} height={24} loading="lazy" decoding="async" className="h-6 w-6 object-contain" />
                           )}
                           {selectedConnection.type === 'MySQL' && (
-                            <img src={mysqlLogo} alt="MySQL" className="h-6 w-6 object-contain" />
+                            <img src={mysqlLogo} alt="MySQL" width={24} height={24} loading="lazy" decoding="async" className="h-6 w-6 object-contain" />
                           )}
                           {selectedConnection.type === 'SQLite' && (
                             <SQLiteIcon size={22} />

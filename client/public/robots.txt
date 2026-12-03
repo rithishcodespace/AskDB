@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /#workspace
+Disallow: /#login
+Disallow: /#signup
+Disallow: /api/
+
+Sitemap: https://askdb.app/sitemap.xml
+

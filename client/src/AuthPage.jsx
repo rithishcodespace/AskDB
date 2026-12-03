@@ -457,12 +457,12 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
 
             {/* Floating Database Badge 1: PostgreSQL (Top-Left) */}
             <div className="absolute top-[22px] left-[104px] z-20 flex h-[56px] w-[56px] items-center justify-center rounded-[16px] border border-slate-100 bg-white shadow-[0_14px_32px_-6px_rgba(79,70,229,0.2),0_2px_8px_-2px_rgba(0,0,0,0.04)] transition-transform hover:-translate-y-1 duration-300">
-              <img src={postgresLogo} alt="PostgreSQL" className="w-[34px] h-[34px] object-contain select-none pointer-events-none" />
+              <img src={postgresLogo} alt="PostgreSQL" width={34} height={34} loading="lazy" decoding="async" className="w-[34px] h-[34px] object-contain select-none pointer-events-none" />
             </div>
 
             {/* Floating Database Badge 2: MySQL (Top-Right) */}
             <div className="absolute top-[42px] right-[106px] z-20 flex h-[56px] w-[56px] items-center justify-center rounded-[16px] border border-slate-100 bg-white shadow-[0_14px_32px_-6px_rgba(79,70,229,0.2),0_2px_8px_-2px_rgba(0,0,0,0.04)] transition-transform hover:-translate-y-1 duration-300">
-              <img src={mysqlLogo} alt="MySQL" className="w-[34px] h-[34px] object-contain select-none pointer-events-none" />
+              <img src={mysqlLogo} alt="MySQL" width={34} height={34} loading="lazy" decoding="async" className="w-[34px] h-[34px] object-contain select-none pointer-events-none" />
             </div>
 
             {/* Floating Database Badge 3: SQLite (Far-Right) */}

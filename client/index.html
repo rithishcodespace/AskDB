@@ -2,18 +2,90 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AskDB - Talk to Your Database in Plain English</title>
+    <title>AskDB — Talk to Your Database in Plain English</title>
+    <meta
+      name="description"
+      content="AskDB converts natural language questions into validated SQL, executes read-only queries on PostgreSQL, MySQL, SQLite, and Supabase, and renders interactive charts."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#4f46e5" />
+    <link rel="canonical" href="https://askdb.app/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AskDB" />
+    <meta property="og:title" content="AskDB — Talk to Your Database in Plain English" />
+    <meta
+      property="og:description"
+      content="Convert plain English questions into validated SQL with AI-powered schema exploration, voice queries, and Apache ECharts visualizations."
+    />
+    <meta property="og:url" content="https://askdb.app/" />
+    <meta property="og:image" content="https://askdb.app/og-cover.svg" />
+    <meta property="og:image:alt" content="AskDB AI Database Assistant preview" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="AskDB — Talk to Your Database in Plain English" />
+    <meta
+      name="twitter:description"
+      content="Convert plain English questions into validated SQL with AI-powered schema exploration, voice queries, and Apache ECharts visualizations."
+    />
+    <meta name="twitter:image" content="https://askdb.app/og-cover.svg" />
+
     <!-- Google Fonts: Plus Jakarta Sans & JetBrains Mono -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Structured Data (Schema.org) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "AskDB",
+            "url": "https://askdb.app/"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "AskDB",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "Web",
+            "url": "https://askdb.app/",
+            "description": "An AI database assistant that translates natural language questions into validated read-only SQL for PostgreSQL, MySQL, SQLite, and Supabase, with interactive schema exploration and data visualizations.",
+            "featureList": [
+              "Natural language to validated SQL translation",
+              "Interactive ER diagram and schema explorer",
+              "Dynamic Apache ECharts data visualizations",
+              "Real-time voice-to-SQL query input",
+              "PostgreSQL, MySQL, SQLite, and Supabase support"
+            ]
+          }
+        ]
+      }
+    </script>
+
     <!-- Google Identity Services -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main style="font-family: system-ui, sans-serif; max-width: 760px; margin: 48px auto; padding: 0 24px; color: #0f172a;">
+        <h1>AskDB — Talk to Your Database in Plain English</h1>
+        <p>
+          An AI agent that converts natural language questions into validated SQL, executes them on your
+          PostgreSQL, MySQL, SQLite, or Supabase database, and returns clear, actionable insights.
+        </p>
+        <p>Please enable JavaScript to use the interactive AskDB workspace.</p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

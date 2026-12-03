@@ -1,11 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { setUser, setAuthToken, clearUser } from './store/authSlice';
 import { purgePersistedState } from './store';
-import AuthPage from './AuthPage';
-import WorkspacePage from './WorkspacePage';
+import { useDocumentMeta } from './hooks/useDocumentMeta';
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
+
+const AuthPage = lazy(() => import('./AuthPage'));
+const WorkspacePage = lazy(() => import('./WorkspacePage'));
 import { 
   ChevronDown, 
   ChevronRight, 
@@ -88,7 +90,10 @@ const DatabaseCylinderIcon = () => (
 const PostgresIcon = ({ size = 19 }) => (
   <img 
     src={postgresLogo} 
-    alt="PostgreSQL" 
+    alt="PostgreSQL database icon" 
+    width={size}
+    height={size}
+    decoding="async"
     style={{ width: size, height: size }} 
     className="object-contain select-none pointer-events-none shrink-0" 
   />
@@ -98,7 +103,10 @@ const PostgresIcon = ({ size = 19 }) => (
 const MySQLIcon = ({ size = 19 }) => (
   <img 
     src={mysqlLogo} 
-    alt="MySQL" 
+    alt="MySQL database icon" 
+    width={size}
+    height={size}
+    decoding="async"
     style={{ width: size, height: size }} 
     className="object-contain select-none pointer-events-none shrink-0" 
   />
@@ -163,6 +171,16 @@ export default function App() {
 
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState('Chat');
+
+  const routeMetaKey =
+    currentPage === 'workspace'
+      ? 'workspace'
+      : currentPage === 'auth'
+        ? authMode === 'login'
+          ? 'login'
+          : 'signup'
+        : 'landing';
+  useDocumentMeta(routeMetaKey);
 
   // Keep currentPage in 'workspace' whenever Redux rehydrates a logged-in user
   useEffect(() => {
@@ -338,16 +356,22 @@ LIMIT 1;`;
   };
 
   if (currentPage === 'workspace') {
-    return <WorkspacePage user={user} onLogout={handleLogout} />;
+    return (
+      <Suspense fallback={<div className="flex h-screen w-screen items-center justify-center bg-white text-sm font-medium text-slate-500">Loading workspace...</div>}>
+        <WorkspacePage user={user} onLogout={handleLogout} />
+      </Suspense>
+    );
   }
 
   if (currentPage === 'auth') {
     return (
-      <AuthPage 
-        initialMode={authMode} 
-        onBackToHome={navigateToHome} 
-        onAuthSuccess={handleAuthSuccess} 
-      />
+      <Suspense fallback={<div className="flex min-h-screen w-full items-center justify-center bg-white text-sm font-medium text-slate-500">Loading...</div>}>
+        <AuthPage 
+          initialMode={authMode} 
+          onBackToHome={navigateToHome} 
+          onAuthSuccess={handleAuthSuccess} 
+        />
+      </Suspense>
     );
   }
 
@@ -367,7 +391,7 @@ LIMIT 1;`;
             <span className="text-[21px] font-extrabold tracking-[-0.03em] text-slate-900">AskDB</span>
           </div>
 
-          <nav className="hidden md:flex items-center gap-9">
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-9">
             <button 
               onClick={navigateToWorkspace}
               className="text-[14.5px] font-medium text-slate-600 transition-colors hover:text-slate-900 cursor-pointer bg-transparent border-none p-0"
@@ -433,7 +457,7 @@ LIMIT 1;`;
               {/* Main App Card */}
               <div className="grid grid-cols-[165px_1fr] min-h-[440px] w-full rounded-[22px] border border-slate-100 bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.08),0_0_0_1px_rgba(15,23,42,0.03)] max-md:grid-cols-1 max-md:min-h-0">
                 {/* Mockup Sidebar */}
-                <aside className="bg-white border-r border-slate-100 p-5 flex flex-col rounded-l-[22px] max-md:hidden">
+                <aside aria-label="Workspace preview navigation" className="bg-white border-r border-slate-100 p-5 flex flex-col rounded-l-[22px] max-md:hidden">
                   {/* Attached logo in front of AskDB */}
                   <div className="flex items-center gap-2 text-[18px] font-extrabold tracking-[-0.025em] text-slate-900 mb-5 pl-1">
                     <AskDBIcon size={22} />
