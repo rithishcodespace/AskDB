@@ -2,6 +2,7 @@ import { createSlice } from '@reduxjs/toolkit';
 
 const initialState = {
   user: null,
+  token: null,
   isAuthenticated: false,
   loading: false,
   error: null
@@ -25,12 +26,26 @@ const authSlice = createSlice({
         } catch {}
       }
     },
+    setAuthToken: (state, action) => {
+      state.token = action.payload || null;
+      if (action.payload) {
+        try {
+          localStorage.setItem('askdb_token', action.payload);
+        } catch {}
+      } else {
+        try {
+          localStorage.removeItem('askdb_token');
+        } catch {}
+      }
+    },
     clearUser: (state) => {
       state.user = null;
+      state.token = null;
       state.isAuthenticated = false;
       state.error = null;
       try {
         localStorage.removeItem('askdb_user');
+        localStorage.removeItem('askdb_token');
       } catch {}
     },
     setAuthLoading: (state, action) => {
@@ -42,5 +57,5 @@ const authSlice = createSlice({
   }
 });
 
-export const { setUser, clearUser, setAuthLoading, setAuthError } = authSlice.actions;
+export const { setUser, setAuthToken, clearUser, setAuthLoading, setAuthError } = authSlice.actions;
 export default authSlice.reducer;

@@ -138,8 +138,20 @@ export default function WorkspacePage({ user, onLogout }) {
     if (hash.includes('connections')) return 'connections';
     if (hash.includes('schema')) return 'schema';
     if (hash.includes('history')) return 'history';
+    try {
+      const savedTab = localStorage.getItem('askdb_active_tab');
+      if (savedTab && ['chat', 'connections', 'schema', 'history'].includes(savedTab)) {
+        return savedTab;
+      }
+    } catch {}
     return 'chat';
   });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('askdb_active_tab', activeTab);
+    } catch {}
+  }, [activeTab]);
 
   // Check for prefers-reduced-motion accessibility preference
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { setUser, clearUser } from './store/authSlice';
+import { setUser, setAuthToken, clearUser } from './store/authSlice';
 import { purgePersistedState } from './store';
 import AuthPage from './AuthPage';
 import WorkspacePage from './WorkspacePage';
@@ -124,26 +124,37 @@ const SQLiteIcon = ({ size = 20 }) => (
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
+function getPersistedUserSnapshot() {
+  try {
+    const saved = localStorage.getItem('askdb_user');
+    if (saved) return JSON.parse(saved);
+    const persistRoot = localStorage.getItem('persist:root');
+    if (persistRoot) {
+      const parsedRoot = JSON.parse(persistRoot);
+      if (parsedRoot?.auth) {
+        const parsedAuth = JSON.parse(parsedRoot.auth);
+        if (parsedAuth?.user) return parsedAuth.user;
+      }
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+  return null;
+}
+
 export default function App() {
   const user = useSelector((state) => state.auth.user);
+  const reduxToken = useSelector((state) => state.auth.token);
   const dispatch = useDispatch();
 
   const [currentPage, setCurrentPage] = useState(() => {
     const hash = window.location.hash;
-    let savedUser = null;
-    try {
-      const saved = localStorage.getItem('askdb_user');
-      savedUser = saved ? JSON.parse(saved) : null;
-    } catch {
-      savedUser = null;
-    }
+    const savedUser = getPersistedUserSnapshot();
 
-    if (hash.startsWith('#login') || hash.startsWith('#signup')) return 'auth';
-    if (hash.startsWith('#workspace')) return savedUser ? 'workspace' : 'landing';
-
-    // http://localhost:5173/ without hash or with empty hash:
-    // If authenticated, go directly to workspace; otherwise to landing
+    // If user is already logged in (via askdb_user or redux-persist), retain them in workspace
+    // across page refreshes, tab close/reopen, or accidental #login/#signup hash.
     if (savedUser) return 'workspace';
+    if (hash.startsWith('#login') || hash.startsWith('#signup')) return 'auth';
     return 'landing';
   });
   const [authMode, setAuthMode] = useState(() => {
@@ -153,13 +164,18 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState('Chat');
 
+  // Keep currentPage in 'workspace' whenever Redux rehydrates a logged-in user
   useEffect(() => {
-    // If authenticated on initial load at root URL http://localhost:5173/, sync hash to #workspace
-    const initialHash = window.location.hash;
-    if (user && (initialHash === '' || initialHash === '#')) {
-      window.location.hash = '#workspace';
+    if (user && currentPage !== 'workspace') {
+      setCurrentPage('workspace');
+      const currentHash = window.location.hash;
+      if (!currentHash.startsWith('#workspace')) {
+        window.location.hash = '#workspace';
+      }
     }
+  }, [user, currentPage]);
 
+  useEffect(() => {
     // Check if redirected with google_user or error in URL search/hash
     const fullUrl = window.location.href;
     if (fullUrl.includes('google_user=')) {
@@ -167,6 +183,10 @@ export default function App() {
         const urlObj = new URL(fullUrl);
         const searchParams = new URLSearchParams(urlObj.search || urlObj.hash.substring(urlObj.hash.indexOf('?')));
         const googleUserStr = searchParams.get('google_user');
+        const googleTokenStr = searchParams.get('google_token');
+        if (googleTokenStr) {
+          dispatch(setAuthToken(decodeURIComponent(googleTokenStr)));
+        }
         if (googleUserStr) {
           const parsedUser = JSON.parse(decodeURIComponent(googleUserStr));
           handleAuthSuccess(parsedUser);
@@ -178,56 +198,72 @@ export default function App() {
       }
     }
 
-    // Sync session with backend /api/auth/me (using HTTP-only cookie)
+    // Sync session with backend /api/auth/me (using HTTP-only cookie AND Bearer JWT fallback)
     const syncBackendSession = async () => {
       try {
+        let token = reduxToken || null;
+        if (!token) {
+          try {
+            token = localStorage.getItem('askdb_token');
+          } catch {}
+        }
+
+        const headers = {};
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+
         const res = await fetch(`${API_URL}/api/auth/me`, {
-          credentials: 'include'
+          credentials: 'include',
+          headers
         });
         if (res.ok) {
           const data = await res.json();
           if (data?.success && data?.user) {
             dispatch(setUser(data.user));
+            setCurrentPage('workspace');
             const currentHash = window.location.hash;
-            if (currentHash === '' || currentHash === '#' || currentHash.startsWith('#workspace')) {
-              setCurrentPage('workspace');
-              if (currentHash !== '#workspace') {
-                window.location.hash = '#workspace';
-              }
+            if (!currentHash.startsWith('#workspace')) {
+              window.location.hash = '#workspace';
             }
           }
         } else if (res.status === 401) {
-          // JWT expired or invalid: cleanly purge redux persist data and reset
-          dispatch(clearUser());
-          await purgePersistedState();
-          if (window.location.hash.startsWith('#workspace')) {
+          // Only clear if there was a stored user/token that is now invalid/expired
+          const hasStoredUser = Boolean(getPersistedUserSnapshot() || token);
+          if (hasStoredUser) {
+            dispatch(clearUser());
+            await purgePersistedState();
             setCurrentPage('landing');
-            window.location.hash = '';
+            if (window.location.hash.startsWith('#workspace')) {
+              window.location.hash = '';
+            }
           }
         }
       } catch {
-        // Fallback to local storage state if backend is offline
+        // Fallback to local storage / redux-persist state if backend is temporarily unreachable
       }
     };
     syncBackendSession();
 
     const handleHashChange = () => {
       const hash = window.location.hash;
-      let currentUser = null;
-      try {
-        const saved = localStorage.getItem('askdb_user');
-        currentUser = saved ? JSON.parse(saved) : null;
-      } catch {
-        currentUser = null;
+      const currentUser = getPersistedUserSnapshot();
+
+      if (currentUser) {
+        if (hash.startsWith('#login') || hash.startsWith('#signup') || hash === '' || hash === '#') {
+          setCurrentPage('workspace');
+          window.location.hash = '#workspace';
+          return;
+        }
+        if (hash.startsWith('#workspace')) {
+          setCurrentPage('workspace');
+          return;
+        }
       }
 
       if (hash.startsWith('#workspace')) {
-        if (currentUser) {
-          setCurrentPage('workspace');
-        } else {
-          setCurrentPage('landing');
-          window.location.hash = '';
-        }
+        setCurrentPage('landing');
+        window.location.hash = '';
       } else if (hash.startsWith('#login')) {
         setAuthMode('login');
         setCurrentPage('auth');
@@ -235,13 +271,7 @@ export default function App() {
         setAuthMode('signup');
         setCurrentPage('auth');
       } else if (hash === '' || hash === '#') {
-        // Root URL: http://localhost:5173/
-        if (currentUser) {
-          setCurrentPage('workspace');
-          window.location.hash = '#workspace';
-        } else {
-          setCurrentPage('landing');
-        }
+        setCurrentPage('landing');
       }
     };
     window.addEventListener('hashchange', handleHashChange);
@@ -269,9 +299,16 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
+      let token = reduxToken || null;
+      if (!token) {
+        try {
+          token = localStorage.getItem('askdb_token');
+        } catch {}
+      }
       await fetch(`${API_URL}/api/auth/logout`, {
         method: 'POST',
-        credentials: 'include'
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
     } catch (e) {
       console.warn('Logout request failed:', e);

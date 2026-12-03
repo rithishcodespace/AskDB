@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useDispatch } from 'react-redux';
-import { setUser } from './store/authSlice';
+import { setUser, setAuthToken } from './store/authSlice';
 import { 
   ArrowLeft, 
   ArrowRight, 
@@ -100,6 +100,10 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
     const handleAuthMessage = (event) => {
       if (event.data && event.data.type === 'GOOGLE_AUTH_SUCCESS') {
         const user = event.data.user;
+        const token = event.data.token;
+        if (token) {
+          dispatch(setAuthToken(token));
+        }
         if (user && onAuthSuccess) {
           dispatch(setUser(user));
           setLoadingGoogle(false);
@@ -189,6 +193,9 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
         throw new Error(data.message || 'Authentication failed. Please check your credentials.');
       }
 
+      if (data.token) {
+        dispatch(setAuthToken(data.token));
+      }
       if (data.user) {
         dispatch(setUser(data.user));
         if (onAuthSuccess) {

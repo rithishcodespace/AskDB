@@ -77,6 +77,8 @@ export const purgePersistedState = async () => {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem('persist:root');
       window.localStorage.removeItem('askdb_user');
+      window.localStorage.removeItem('askdb_token');
+      window.localStorage.removeItem('askdb_active_tab');
     }
   } catch (err) {
     console.warn('Error purging persisted state:', err);

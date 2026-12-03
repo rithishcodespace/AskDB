@@ -22,6 +22,21 @@ const createGoogleClient = (redirectUri) => {
   return new OAuth2Client(googleClientId, googleClientSecret, redirectUri);
 };
 
+const getCookieOptions = (req, maxAgeMs) => {
+  const isHttps =
+    process.env.NODE_ENV === "production" ||
+    req?.secure ||
+    req?.headers?.["x-forwarded-proto"] === "https";
+
+  return {
+    httpOnly: true,
+    secure: Boolean(isHttps),
+    sameSite: isHttps ? "none" : "lax",
+    path: "/",
+    ...(maxAgeMs !== undefined ? { maxAge: maxAgeMs } : {}),
+  };
+};
+
 /**
  * Initiates Google OAuth 2.0 Authorization Code redirect
  */
@@ -186,12 +201,7 @@ const handleGoogleCallback = async (req, res) => {
     }
 
     // 5. Store JWT access token in HTTP-only cookie
-    res.cookie("accessToken", accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: expiresInSeconds * 1000 // 7 days
-    });
+    res.cookie("accessToken", accessToken, getCookieOptions(req, expiresInSeconds * 1000));
 
     // Sanitized user profile for client
     const safeUser = {
@@ -211,15 +221,16 @@ const handleGoogleCallback = async (req, res) => {
           <p>Authenticating with AskDB...</p>
           <script>
             const user = ${JSON.stringify(safeUser)};
+            const token = ${JSON.stringify(accessToken)};
             try {
               if (window.opener) {
-                window.opener.postMessage({ type: 'GOOGLE_AUTH_SUCCESS', user }, '*');
+                window.opener.postMessage({ type: 'GOOGLE_AUTH_SUCCESS', user, token }, '*');
                 window.close();
               } else {
-                window.location.href = '${clientOrigin}/#workspace?google_user=' + encodeURIComponent(JSON.stringify(user));
+                window.location.href = '${clientOrigin}/#workspace?google_user=' + encodeURIComponent(JSON.stringify(user)) + '&google_token=' + encodeURIComponent(token);
               }
             } catch (e) {
-              window.location.href = '${clientOrigin}/#workspace?google_user=' + encodeURIComponent(JSON.stringify(user));
+              window.location.href = '${clientOrigin}/#workspace?google_user=' + encodeURIComponent(JSON.stringify(user)) + '&google_token=' + encodeURIComponent(token);
             }
           </script>
         </body>
@@ -271,8 +282,9 @@ const logout = async (req, res) => {
     console.warn("[authController] Logout session cleanup error:", err.message);
   }
 
-  res.clearCookie("accessToken");
-  res.clearCookie("token");
+  const clearOpts = getCookieOptions(req);
+  res.clearCookie("accessToken", clearOpts);
+  res.clearCookie("token", clearOpts);
   return res.status(200).json({
     success: true,
     message: "Logged out successfully"
@@ -305,7 +317,7 @@ const verifyPassword = (password, storedHash) => {
 /**
  * Signs JWT token, records user session, and sets HTTP-only cookie
  */
-const sendAuthTokenResponse = async (res, user, statusCode = 200) => {
+const sendAuthTokenResponse = async (req, res, user, statusCode = 200) => {
   const sessionId = crypto.randomUUID();
   const expiresInSeconds = 7 * 24 * 60 * 60; // 7 days
   const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
@@ -332,12 +344,7 @@ const sendAuthTokenResponse = async (res, user, statusCode = 200) => {
     console.warn("[authController] Failed to record session in user_sessions:", sessErr.message);
   }
 
-  res.cookie("accessToken", accessToken, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    maxAge: expiresInSeconds * 1000 // 7 days
-  });
+  res.cookie("accessToken", accessToken, getCookieOptions(req, expiresInSeconds * 1000));
 
   return res.status(statusCode).json({
     success: true,
@@ -417,7 +424,7 @@ const loginWithCredentials = async (req, res, next) => {
       user = insertResult.rows[0];
     }
 
-    return await sendAuthTokenResponse(res, user, 200);
+    return await sendAuthTokenResponse(req, res, user, 200);
   } catch (error) {
     next(error);
   }
@@ -458,7 +465,7 @@ const registerWithCredentials = async (req, res, next) => {
       [normalizedEmail, displayName, hashedPassword]
     );
 
-    return await sendAuthTokenResponse(res, result.rows[0], 201);
+    return await sendAuthTokenResponse(req, res, result.rows[0], 201);
   } catch (error) {
     next(error);
   }
