@@ -27,8 +27,10 @@ An agentic, self-healing AI platform that translates natural language into valid
 ## ⚡ Key Features
 
 - **🗣️ Natural Language to Verified SQL**: Ask questions like *"Which department has the highest average salary?"* or *"Top 5 customers by revenue"* and receive syntactically verified, optimized SQL.
-- **🎙️ Real-Time Voice Queries (Deepgram Nova-3)**: Speak natural-language database questions directly into the chat input via a secure WebSocket stream, with live interim/finalized transcription and full edit-before-send control.
+- **⚡ Real-Time SSE Agent Progress Streaming**: Streams live LangGraph execution stages (`Retrieving Schema` → `Generating SQL` → `Validating AST` → `Executing SQL` → `Building Chart`) over Server-Sent Events (`POST /api/chat/query`) with a collapsible thinking-trace UI.
+- **🎙️ Real-Time Voice Queries (Deepgram Nova-3)**: Speak natural-language database questions directly into the chat input via an authenticated WebSocket stream, with live interim/finalized transcription and full edit-before-send control.
 - **📊 Dynamic Data Visualizations (Apache ECharts)**: Automatically generates interactive Line, Bar, Pie, Scatter, and Area charts from SQL query results with instant chart-type switching and PNG export.
+- **🛡️ Production Resilience & Rate Limiting**: Independent `opossum` circuit breakers (with exponential backoff + jitter) protect LLM, Embedding, and Qdrant dependencies, paired with `express-rate-limit` on `/api/auth/*`, `/api/chat/query`, and `/api/voice/*`.
 - **🔄 In-Place Result & SQL View Swap**: See the data table immediately. Click `View SQL Query` to replace the table with the syntax-highlighted SQL statement, or swap back with a single click.
 - **📑 Automatic Table Pagination**: Query responses automatically paginate (default 8 rows per page), filling the vertical viewport cleanly without awkward scroll gaps.
 - **🔁 Autonomous Self-Healing Agent**: If a generated query fails schema validation or database execution, the LangGraph agent intercepts the error, diagnoses the problem, and automatically corrects and retries the query.
@@ -414,8 +416,11 @@ Open your browser and navigate to:
 
 ## 🛡️ Security & Validation
 
+- **AES-256-GCM Credential Encryption at Rest**: Database passwords are encrypted via `TOKEN_ENCRYPTION_KEY` before storage in PostgreSQL, decrypted exclusively on the backend after ownership verification, and never returned in API responses.
+- **Cross-Origin JWT & Session Persistence**: Uses `httpOnly` JWT cookies (`SameSite=None; Secure` in production, `Lax` locally) with `Authorization: Bearer` fallback and PostgreSQL `user_sessions` tracking.
 - **Strict Dialect Guardrails**: Input connection strings are validated against strict URI schemes. Unsupported engines are rejected with descriptive alerts before any network traffic is initiated.
-- **SQL Sanitization & Read-Only Protection**: The MCP database client enforces read-only permissions and parameterizes queries to prevent SQL injection.
+- **SQL Sanitization & Read-Only Protection**: SQLGlot AST validation and the MCP database client enforce read-only permissions and parameterize queries to prevent SQL injection.
+- **API Rate Limiting & Circuit Breakers**: `express-rate-limit` protects auth, AI query, and voice endpoints (HTTP & WebSocket upgrades), while `opossum` circuit breakers isolate external provider outages and expose authenticated diagnostics at `GET /api/health/circuits`.
 - **Credential Masking**: Password fields and database secrets are automatically masked in the UI with one-click toggles and clipboard protection.
 
 ---
