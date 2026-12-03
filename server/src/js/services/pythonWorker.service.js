@@ -324,10 +324,14 @@ class PythonWorkerService {
   /**
    * Delete all Qdrant documents belonging to a user (e.g. on JWT/session expiration).
    */
-  async deleteUserDocuments(userId) {
-    return this.sendRequest("delete_user_documents", {
-      user_id: String(userId),
-    });
+  async deleteUserDocuments(userId, timeoutMs = 12000) {
+    return this.sendRequest(
+      "delete_user_documents",
+      {
+        user_id: String(userId),
+      },
+      timeoutMs
+    );
   }
 
   /**

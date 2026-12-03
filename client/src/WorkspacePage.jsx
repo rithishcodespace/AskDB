@@ -381,6 +381,10 @@ export default function WorkspacePage({ user, onLogout }) {
   const [createUri, setCreateUri] = useState('');
   const [createError, setCreateError] = useState('');
   const [createLoading, setCreateLoading] = useState(false);
+  const [createStage, setCreateStage] = useState('idle'); // 'idle' | 'connecting' | 'verifying'
+  const [connectStatus, setConnectStatus] = useState('idle'); // 'idle' | 'connecting' | 'verifying'
+  const [connectError, setConnectError] = useState('');
+  const connectingInFlightRef = useRef(false);
   const [createManual, setCreateManual] = useState({
     engine: 'postgresql',
     name: '',
@@ -565,8 +569,12 @@ export default function WorkspacePage({ user, onLogout }) {
     return '';
   };
 
-  const handleConnectConnection = async (conn) => {
-    if (!conn) return;
+  const handleConnectConnection = async (conn, { throwOnError = false } = {}) => {
+    if (!conn || connectingInFlightRef.current) return false;
+    connectingInFlightRef.current = true;
+    setConnectStatus('connecting');
+    setConnectError('');
+
     const targetId = conn.dbId || String(conn.id).replace(/^conn-/, '');
     let activeData = {
       ...conn,
@@ -577,48 +585,81 @@ export default function WorkspacePage({ user, onLogout }) {
       rows: '42,850'
     };
 
+    const connectController = new AbortController();
+    const connectTimeout = setTimeout(() => connectController.abort(), 30000);
+
     try {
       const headers = { 'Content-Type': 'application/json' };
       if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
       const res = await fetch(`${API_URL}/api/connections/${targetId}/connect`, {
         method: 'POST',
         headers,
-        credentials: 'include'
+        credentials: 'include',
+        signal: connectController.signal,
       });
       if (res.status === 401) {
         if (onLogout) onLogout();
-        return;
+        return false;
       }
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.connection) {
-          activeData = {
-            ...activeData,
-            ...data.connection,
-            name: data.connection.name || activeData.name
-          };
-        }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.message || data?.error || `Failed to connect to database (HTTP ${res.status})`);
+      }
+      if (data?.connection) {
+        activeData = {
+          ...activeData,
+          ...data.connection,
+          name: data.connection.name || activeData.name
+        };
       }
     } catch (err) {
-      console.warn('API connect error:', err);
+      const msg =
+        err?.name === 'AbortError'
+          ? 'Connection attempt timed out. Please verify the database server is reachable.'
+          : err?.message || 'Failed to establish database connection.';
+      setConnectError(msg);
+      if (throwOnError) {
+        clearTimeout(connectTimeout);
+        connectingInFlightRef.current = false;
+        setConnectStatus('idle');
+        throw new Error(msg);
+      }
+      return false;
+    } finally {
+      clearTimeout(connectTimeout);
+      connectingInFlightRef.current = false;
+      setConnectStatus('idle');
     }
 
     setConnectedDb(activeData);
     setSelectedConnection(null);
     setShowCreateModal(false);
 
-    // Save db schema into Redux immediately upon connecting so we don't need to fetch it again and again
+    // Save db schema into Redux immediately upon connecting so Schema Explorer can render right away
     try {
       const sHeaders = { 'Content-Type': 'application/json' };
       if (activeUser?.id) sHeaders['x-user-id'] = String(activeUser.id);
+      const schemaController = new AbortController();
+      const schemaTimeout = setTimeout(() => schemaController.abort(), 45000);
       dispatch(setSchemaLoading(true));
       fetch(`${API_URL}/api/schema/fetch_schema?connectionId=${targetId}`, {
         method: 'GET',
         headers: sHeaders,
-        credentials: 'include'
+        credentials: 'include',
+        signal: schemaController.signal,
       })
-        .then(res => res.ok ? res.json() : null)
-        .then(json => {
+        .then(async (res) => {
+          const json = await res.json().catch(() => null);
+          if (!res.ok) {
+            throw new Error(json?.message || json?.error || `Schema extraction failed (HTTP ${res.status})`);
+          }
+          const extractionErr = json?.error || json?.data?.error;
+          if (json?.data?.is_live === false && extractionErr) {
+            throw new Error(extractionErr);
+          }
+          return json;
+        })
+        .then((json) => {
           if (json) {
             const rawTables = json?.data?.tables || json?.tables || [];
             const rawRels = json?.data?.relationships || json?.relationships || [];
@@ -630,14 +671,19 @@ export default function WorkspacePage({ user, onLogout }) {
               relationships: parsedRels,
               rawTables,
               rawRels,
+              isLive: Boolean(json?.data?.is_live !== false),
             }));
           }
         })
-        .catch(e => {
-          console.warn('Auto-schema fetch notice:', e.message);
-          dispatch(setSchemaError(e.message));
+        .catch((e) => {
+          const msg = e?.name === 'AbortError'
+            ? 'Schema extraction timed out. Click Retry in Schema Explorer.'
+            : e?.message || 'Schema extraction failed.';
+          console.warn('Auto-schema fetch notice:', msg);
+          dispatch(setSchemaError(msg));
         })
         .finally(() => {
+          clearTimeout(schemaTimeout);
           dispatch(setSchemaLoading(false));
         });
     } catch (_) {
@@ -654,6 +700,7 @@ export default function WorkspacePage({ user, onLogout }) {
       },
       ...prev
     ]);
+    return true;
   };
 
   const handleDeleteConnection = async (conn) => {
@@ -687,8 +734,10 @@ export default function WorkspacePage({ user, onLogout }) {
 
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
+    if (createLoading) return;
     setCreateError('');
     setCreateLoading(true);
+    setCreateStage('connecting');
 
     let payload = {};
     let finalConn = null;
@@ -831,8 +880,9 @@ export default function WorkspacePage({ user, onLogout }) {
         };
       }
 
+      setCreateStage('verifying');
       await fetchConnections();
-      await handleConnectConnection(finalConn);
+      await handleConnectConnection(finalConn, { throwOnError: true });
       setConnectionName('');
       setCreateUri('');
       setShowCreateModal(false);
@@ -841,6 +891,7 @@ export default function WorkspacePage({ user, onLogout }) {
       setCreateError(err.message || 'Network error while creating database connection.');
     } finally {
       setCreateLoading(false);
+      setCreateStage('idle');
     }
   };
 
@@ -2246,11 +2297,22 @@ export default function WorkspacePage({ user, onLogout }) {
                         Delete Connection
                       </button>
 
+                      {connectError && (
+                        <div className="mb-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] text-rose-700">
+                          <AlertCircle size={15} className="mt-0.5 shrink-0 text-rose-500" />
+                          <span>{connectError}</span>
+                        </div>
+                      )}
+
                       <div className="flex items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => setSelectedConnection(null)}
-                          className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                          disabled={connectStatus !== 'idle'}
+                          onClick={() => {
+                            setConnectError('');
+                            setSelectedConnection(null);
+                          }}
+                          className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Close
                         </button>
@@ -2276,11 +2338,23 @@ export default function WorkspacePage({ user, onLogout }) {
                         ) : (
                           <button
                             type="button"
+                            disabled={connectStatus !== 'idle'}
                             onClick={() => handleConnectConnection(selectedConnection)}
-                            className="rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2 text-[13px] font-semibold text-white shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                            className={`rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2 text-[13px] font-semibold text-white shadow-xs transition-all flex items-center gap-1.5 ${
+                              connectStatus !== 'idle' ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer'
+                            }`}
                           >
-                            <Check size={14} />
-                            <span>Connect</span>
+                            {connectStatus !== 'idle' ? (
+                              <>
+                                <Loader2 size={14} className="animate-spin text-white" />
+                                <span>{connectStatus === 'verifying' ? 'Verifying database...' : 'Connecting...'}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Check size={14} />
+                                <span>Connect Database</span>
+                              </>
+                            )}
                           </button>
                         )}
                       </div>
@@ -2556,13 +2630,15 @@ export default function WorkspacePage({ user, onLogout }) {
                         >
                           {createLoading ? (
                             <>
-                              <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                              <span>Testing & Connecting...</span>
+                              <Loader2 size={14} className="animate-spin text-white" />
+                              <span>
+                                {createStage === 'verifying' ? 'Verifying database...' : 'Connecting...'}
+                              </span>
                             </>
                           ) : (
                             <>
                               <Check size={14} />
-                              <span>Connect & Save</span>
+                              <span>Connect Database</span>
                             </>
                           )}
                         </button>

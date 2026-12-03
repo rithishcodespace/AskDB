@@ -18,7 +18,8 @@ import {
   Plus,
   Loader2,
   Database,
-  RefreshCw
+  RefreshCw,
+  AlertCircle
 } from 'lucide-react';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 import { setSchema, setSchemaLoading, setSchemaError } from './store/schemaSlice';
@@ -626,26 +627,51 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
     cleanConnId ? state.schema?.byConnectionId?.[cleanConnId] : null
   );
   const reduxSchemaLoading = useSelector((state) => state.schema?.loading);
+  const reduxSchemaError = useSelector((state) => state.schema?.error);
 
   const [internalLoading, setInternalLoading] = useState(false);
+  const [schemaError, setLocalSchemaError] = useState(null);
   const [liveTables, setLiveTables] = useState(() => reduxCachedSchema?.tables || null);
   const [liveRelationships, setLiveRelationships] = useState(() => reduxCachedSchema?.relationships || null);
+  const inFlightAbortRef = useRef(null);
+  const isMountedRef = useRef(true);
 
-  // Sync liveTables and liveRelationships whenever reduxCachedSchema updates
   useEffect(() => {
-    if (reduxCachedSchema && Array.isArray(reduxCachedSchema.tables) && reduxCachedSchema.tables.length > 0) {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (inFlightAbortRef.current) {
+        inFlightAbortRef.current.abort();
+        inFlightAbortRef.current = null;
+      }
+    };
+  }, []);
+
+  // Sync liveTables, liveRelationships, and error whenever Redux schema state updates
+  useEffect(() => {
+    if (reduxCachedSchema && Array.isArray(reduxCachedSchema.tables)) {
       setLiveTables(reduxCachedSchema.tables);
       setLiveRelationships(reduxCachedSchema.relationships || []);
+      setLocalSchemaError(null);
     }
   }, [reduxCachedSchema]);
 
-  // Is schema currently loading?
+  useEffect(() => {
+    if (reduxSchemaError && !reduxSchemaLoading) {
+      setLocalSchemaError(reduxSchemaError);
+    }
+  }, [reduxSchemaError, reduxSchemaLoading]);
+
+  // Is schema currently loading? Never stay loading if an error was recorded.
+  const activeError = schemaError || (!reduxSchemaLoading ? reduxSchemaError : null);
   const isSchemaLoading = Boolean(
-    connectedDb && (
+    connectedDb &&
+    !activeError &&
+    (
       propLoading ||
       reduxSchemaLoading ||
       internalLoading ||
-      (!reduxCachedSchema?.tables && liveTables === null)
+      (!reduxCachedSchema && liveTables === null)
     )
   );
 
@@ -685,94 +711,25 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
     }
   }, [displayTables]);
 
-  // Fetch live schema when connected to a database (ONLY if not already cached in Redux!)
-  useEffect(() => {
-    if (!connectedDb) {
-      setLiveTables(null);
-      setLiveRelationships(null);
-      return;
+  // Shared schema fetch helper with AbortController + timeout (prevents infinite pending state)
+  const executeSchemaFetch = useCallback(async ({ force = false } = {}) => {
+    if (!connectedDb) return;
+
+    if (inFlightAbortRef.current) {
+      inFlightAbortRef.current.abort();
     }
 
-    // If already cached in Redux, no need to fetch it again and again!
-    if (reduxCachedSchema && Array.isArray(reduxCachedSchema.tables) && reduxCachedSchema.tables.length > 0) {
-      return;
-    }
+    const controller = new AbortController();
+    inFlightAbortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(new Error('Schema extraction timed out after 45 seconds.')), 45000);
 
-    let isMounted = true;
-
-    async function loadSchema() {
-      try {
-        setInternalLoading(true);
-        dispatch(setSchemaLoading(true));
-        const url = cleanConnId
-          ? `${API_URL}/api/schema/fetch_schema?connectionId=${cleanConnId}`
-          : `${API_URL}/api/schema/fetch_schema`;
-
-        const headers = { 'Content-Type': 'application/json' };
-        const uId = activeUser?.id || connectedDb.userId || connectedDb.user_id;
-        if (uId) headers['x-user-id'] = String(uId);
-
-        const res = await fetch(url, {
-          method: 'GET',
-          credentials: 'include',
-          headers,
-        });
-
-        if (res.ok && isMounted) {
-          const json = await res.json();
-          const rawTables = json?.data?.tables || json?.tables || [];
-          const rawRels = json?.data?.relationships || json?.relationships || [];
-
-          const parsedTables = transformMcpTables(rawTables) || [];
-          const parsedRels = transformMcpRelationships(rawRels, parsedTables) || [];
-
-          setLiveTables(parsedTables);
-          setLiveRelationships(parsedRels);
-          setPositions(calculateTablePositions(parsedTables));
-
-          // Save in Redux so we don't need to fetch it again and again
-          if (cleanConnId) {
-            dispatch(
-              setSchema({
-                connectionId: cleanConnId,
-                tables: parsedTables,
-                relationships: parsedRels,
-                rawTables,
-                rawRels,
-              })
-            );
-          }
-        } else if (isMounted) {
-          setLiveTables([]);
-          setLiveRelationships([]);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setLiveTables([]);
-          setLiveRelationships([]);
-          dispatch(setSchemaError(err?.message));
-        }
-      } finally {
-        if (isMounted) {
-          setInternalLoading(false);
-          dispatch(setSchemaLoading(false));
-        }
-      }
-    }
-
-    loadSchema();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [connectedDb, cleanConnId, activeUser, reduxCachedSchema, dispatch]);
-
-  // Refresh schema on demand
-  const handleRefreshSchema = async () => {
-    if (!connectedDb || isSchemaLoading) return;
-    setInternalLoading(true);
-    dispatch(setSchemaLoading(true));
     try {
+      if (isMountedRef.current) {
+        setLocalSchemaError(null);
+        setInternalLoading(true);
+      }
+      dispatch(setSchemaLoading(true));
+
       const url = cleanConnId
         ? `${API_URL}/api/schema/fetch_schema?connectionId=${cleanConnId}`
         : `${API_URL}/api/schema/fetch_schema`;
@@ -785,38 +742,104 @@ export default function SchemaVisualizer({ connectedDb, activeUser, onConnectDat
         method: 'GET',
         credentials: 'include',
         headers,
+        signal: controller.signal,
       });
 
-      if (res.ok) {
-        const json = await res.json();
-        const rawTables = json?.data?.tables || json?.tables || [];
-        const rawRels = json?.data?.relationships || json?.relationships || [];
+      const json = await res.json().catch(() => null);
 
-        const parsedTables = transformMcpTables(rawTables) || [];
-        const parsedRels = transformMcpRelationships(rawRels, parsedTables) || [];
+      if (!res.ok) {
+        const msg = json?.message || json?.error || `Schema extraction failed (HTTP ${res.status})`;
+        throw new Error(msg);
+      }
 
+      const extractionErr = json?.error || json?.data?.error;
+      const isLive = json?.data?.is_live;
+
+      if (isLive === false && extractionErr) {
+        throw new Error(extractionErr);
+      }
+
+      const rawTables = json?.data?.tables || json?.tables || [];
+      const rawRels = json?.data?.relationships || json?.relationships || [];
+
+      const parsedTables = transformMcpTables(rawTables) || [];
+      const parsedRels = transformMcpRelationships(rawRels, parsedTables) || [];
+
+      if (isMountedRef.current) {
         setLiveTables(parsedTables);
         setLiveRelationships(parsedRels);
         setPositions(calculateTablePositions(parsedTables));
+        setLocalSchemaError(null);
+      }
 
-        if (cleanConnId) {
-          dispatch(
-            setSchema({
-              connectionId: cleanConnId,
-              tables: parsedTables,
-              relationships: parsedRels,
-              rawTables,
-              rawRels,
-            })
-          );
-        }
+      if (cleanConnId) {
+        dispatch(
+          setSchema({
+            connectionId: cleanConnId,
+            tables: parsedTables,
+            relationships: parsedRels,
+            rawTables,
+            rawRels,
+            isLive: Boolean(isLive !== false),
+          })
+        );
       }
     } catch (err) {
-      dispatch(setSchemaError(err?.message));
+      if (err?.name === 'AbortError' && !force && !isMountedRef.current) {
+        // Component unmounted: always clear Redux loading so it never gets stuck
+        dispatch(setSchemaLoading(false));
+        return;
+      }
+      const message =
+        err?.name === 'AbortError'
+          ? 'Schema extraction timed out. Please verify the database and MCP server are reachable and retry.'
+          : err?.message || 'Failed to extract database schema.';
+      if (isMountedRef.current) {
+        setLocalSchemaError(message);
+        setLiveTables([]);
+        setLiveRelationships([]);
+      }
+      dispatch(setSchemaError(message));
     } finally {
-      setInternalLoading(false);
+      clearTimeout(timeoutId);
+      if (inFlightAbortRef.current === controller) {
+        inFlightAbortRef.current = null;
+      }
+      if (isMountedRef.current) {
+        setInternalLoading(false);
+      }
       dispatch(setSchemaLoading(false));
     }
+  }, [connectedDb, cleanConnId, activeUser, dispatch]);
+
+  // Fetch live schema when connected to a database (ONLY if not already cached or already loading!)
+  useEffect(() => {
+    if (!connectedDb) {
+      setLiveTables(null);
+      setLiveRelationships(null);
+      setLocalSchemaError(null);
+      return;
+    }
+
+    // If already cached in Redux (including verified empty databases), no need to re-fetch
+    if (reduxCachedSchema && Array.isArray(reduxCachedSchema.tables) && (reduxCachedSchema.tables.length > 0 || reduxCachedSchema.isLive)) {
+      return;
+    }
+
+    // If WorkspacePage already kicked off schema extraction, wait for it instead of duplicating
+    if (reduxSchemaLoading) {
+      return;
+    }
+
+    executeSchemaFetch();
+    // Intentionally omit reduxCachedSchema / reduxSchemaLoading to avoid duplicate or looping fetches
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleanConnId]);
+
+  // Refresh schema on demand
+  const handleRefreshSchema = () => {
+    if (!connectedDb || isSchemaLoading) return;
+    executeSchemaFetch({ force: true });
   };
 
   // Reset to auto layout
@@ -1206,6 +1229,24 @@ CREATE TABLE query_history (
         ) : (
           <GridSkeleton connectedDb={connectedDb} />
         )
+      ) : activeError ? (
+        <div className="relative flex-1 w-full rounded-2xl border border-rose-200/80 overflow-hidden bg-rose-50/30 flex flex-col items-center justify-center p-6 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-white border border-rose-200 flex items-center justify-center text-rose-500 mb-3 shadow-xs">
+            <AlertCircle size={24} />
+          </div>
+          <h3 className="text-[16px] font-bold text-slate-900">Schema Extraction Failed</h3>
+          <p className="text-[13px] text-slate-600 max-w-md mt-1.5 leading-relaxed">
+            {activeError}
+          </p>
+          <button
+            type="button"
+            onClick={handleRefreshSchema}
+            className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-[12.5px] font-semibold text-white shadow-xs transition-colors cursor-pointer"
+          >
+            <RefreshCw size={13} />
+            <span>Retry Extraction</span>
+          </button>
+        </div>
       ) : displayTables.length === 0 ? (
         <div className="relative flex-1 w-full rounded-2xl border border-slate-200/90 overflow-hidden bg-slate-50/70 flex flex-col items-center justify-center p-6 text-center">
           <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-slate-400 mb-3 shadow-xs">

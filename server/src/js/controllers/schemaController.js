@@ -116,6 +116,7 @@ const fetchSchema = async (req, res, next) => {
 
     let liveSchema = null;
     let connRecord = null;
+    let extractionError = null;
 
     if (connectionId) {
       // 1. Verify connection exists in Postgres and fetch connection parameters
@@ -166,10 +167,15 @@ const fetchSchema = async (req, res, next) => {
           const createRes = await pythonWorker.createEngine(userId, connectionId, config);
           if (createRes && createRes.success !== false) {
             engineActive = true;
+          } else {
+            extractionError = createRes?.error || "Failed to initialize database engine.";
           }
         } catch (engineErr) {
+          extractionError = engineErr.message;
           console.warn(`[schemaController] Engine ensure notice: ${engineErr.message}`);
         }
+      } else if (!engineActive && !connRecord) {
+        extractionError = "Active database connection not found. Please reconnect the database.";
       }
 
       // 3. Extract live schema using AskDB FastMCP inspection tools
@@ -180,10 +186,14 @@ const fetchSchema = async (req, res, next) => {
             schemaName,
             enrich: shouldEnrich,
           });
-          if (mcpSchemaRes) {
+          if (mcpSchemaRes && mcpSchemaRes.success !== false) {
             liveSchema = mcpSchemaRes;
+            extractionError = null;
+          } else {
+            extractionError = mcpSchemaRes?.error || "Schema extraction failed in MCP worker.";
           }
         } catch (mcpErr) {
+          extractionError = mcpErr.message;
           console.warn(`[schemaController] MCP live schema extraction notice: ${mcpErr.message}`);
         }
       }
@@ -211,7 +221,8 @@ const fetchSchema = async (req, res, next) => {
       success: true,
       message: liveSchema
         ? "Live database schema retrieved successfully"
-        : "Schema request received successfully",
+        : (extractionError || "Schema request received successfully"),
+      error: extractionError,
       data: {
         userId,
         connectionId: outputConnectionId,
@@ -223,7 +234,8 @@ const fetchSchema = async (req, res, next) => {
         server_version: liveSchema?.server_version || null,
         schema_name: liveSchema?.schema_name || schemaName || null,
         is_live: Boolean(liveSchema),
-        source: liveSchema ? "mcp_tools" : "none"
+        source: liveSchema ? "mcp_tools" : "none",
+        error: extractionError,
       },
       tables: tablesData,
       relationships: relationships,

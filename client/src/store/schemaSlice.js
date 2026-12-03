@@ -14,7 +14,7 @@ const schemaSlice = createSlice({
   initialState,
   reducers: {
     setSchema: (state, action) => {
-      const { connectionId, tables, relationships, rawTables, rawRels } = action.payload;
+      const { connectionId, tables, relationships, rawTables, rawRels, isLive } = action.payload;
       if (connectionId !== undefined && connectionId !== null) {
         const cleanId = String(connectionId).replace(/^conn-/, '');
         state.byConnectionId[cleanId] = {
@@ -22,6 +22,7 @@ const schemaSlice = createSlice({
           relationships: relationships || [],
           rawTables: rawTables || [],
           rawRels: rawRels || [],
+          isLive: isLive !== false,
           lastUpdated: Date.now(),
         };
         state.loading = false;
@@ -50,6 +51,13 @@ const schemaSlice = createSlice({
     setLastCronDate: (state, action) => {
       state.lastCronDate = action.payload;
     },
+  },
+  extraReducers: (builder) => {
+    builder.addCase('persist/REHYDRATE', (state) => {
+      // Never resume a stale in-flight loading state after page reload
+      state.loading = false;
+      state.error = null;
+    });
   },
 });
 

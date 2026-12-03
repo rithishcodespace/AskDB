@@ -27,6 +27,8 @@ An agentic, self-healing AI platform that translates natural language into valid
 ## ⚡ Key Features
 
 - **🗣️ Natural Language to Verified SQL**: Ask questions like *"Which department has the highest average salary?"* or *"Top 5 customers by revenue"* and receive syntactically verified, optimized SQL.
+- **🎙️ Real-Time Voice Queries (Deepgram Nova-3)**: Speak natural-language database questions directly into the chat input via a secure WebSocket stream, with live interim/finalized transcription and full edit-before-send control.
+- **📊 Dynamic Data Visualizations (Apache ECharts)**: Automatically generates interactive Line, Bar, Pie, Scatter, and Area charts from SQL query results with instant chart-type switching and PNG export.
 - **🔄 In-Place Result & SQL View Swap**: See the data table immediately. Click `View SQL Query` to replace the table with the syntax-highlighted SQL statement, or swap back with a single click.
 - **📑 Automatic Table Pagination**: Query responses automatically paginate (default 8 rows per page), filling the vertical viewport cleanly without awkward scroll gaps.
 - **🔁 Autonomous Self-Healing Agent**: If a generated query fails schema validation or database execution, the LangGraph agent intercepts the error, diagnoses the problem, and automatically corrects and retries the query.
@@ -315,20 +317,31 @@ AskDB strictly supports verified relational databases. Non-relational protocols 
 AskDB/
 ├── client/                     # Frontend Application (React 19 + Vite + Tailwind CSS v4)
 │   ├── src/
-│   │   ├── assets/             # Exact brand logos (PostgreSQL, MySQL, SQLite)
+│   │   ├── assets/             # Brand logos (PostgreSQL, MySQL, SQLite)
+│   │   ├── components/
+│   │   │   ├── chat/           # Adaptive response renderers (Text, Table, SQL, Chart)
+│   │   │   └── visualization/  # Apache ECharts renderer, toolbar, and option builders
+│   │   ├── hooks/              # Custom hooks (useVoiceQuery for Deepgram live STT)
+│   │   ├── store/              # Redux Toolkit + redux-persist slices (auth, connection, schema)
 │   │   ├── App.jsx             # Main router & state coordinator
 │   │   ├── AuthPage.jsx        # Login & Signup authentication portal
 │   │   ├── LandingPage.jsx     # Marketing landing page with hero & visual demo
+│   │   ├── SchemaVisualizer.jsx# Interactive ER diagram & Grid schema explorer
 │   │   ├── WorkspacePage.jsx   # Core Workspace (Chat, Connections, Schema, History)
 │   │   ├── index.css           # Global typography & Tailwind utilities
 │   │   └── main.jsx            # Entry point
 │   ├── package.json
 │   └── vite.config.js
-├── server/                     # Backend API & Agent Service
+├── server/                     # Backend API, FastMCP & Agent Service
 │   ├── src/
-│   │   └── server/             # Express / Python API service & LangGraph agents
-│   ├── pyproject.toml          # Python dependencies & configuration
-│   └── README.md
+│   │   ├── js/                 # Express.js API, WebSocket voice proxy, controllers & services
+│   │   ├── python/             # LangGraph agent, Hybrid RAG, Guardrails, SQLAlchemy & FastMCP server
+│   │   └── test/               # Backend integration & unit tests
+│   ├── Dockerfile              # Unified container running FastMCP + Express via start.sh
+│   ├── start.sh                # Backend process supervisor script
+│   ├── requirements.txt        # Python dependencies
+│   ├── pyproject.toml          # Python project configuration
+│   └── package.json
 ├── LICENSE                     # MIT License
 └── README.md                   # Project documentation
 ```
@@ -341,7 +354,8 @@ AskDB/
 
 - **Node.js**: `v18.0.0` or higher
 - **npm** or **pnpm**
-- **Python**: `3.11+` (for Python agent service / UV environment)
+- **Python**: `3.11+` (with `server/.venv` virtual environment)
+- **PostgreSQL** (for application metadata: users, connections, query history)
 
 ### 1. Clone the Repository
 
@@ -350,17 +364,37 @@ git clone https://github.com/rithishcodespace/AskDB.git
 cd AskDB
 ```
 
-### 2. Frontend Setup
+### 2. Configure Environment Variables
 
+Copy `server/.env.example` to `server/.env` and fill in your credentials (`DB_CONNECTION_STRING`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `JWT_SECRET`, `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, etc.), and configure `client/.env` (`VITE_API_URL=http://localhost:3000`).
+
+### 3. Start the Backend (FastMCP + Express)
+
+**Terminal 1 — Python FastMCP Server (port 8001):**
+```bash
+cd server
+PYTHONPATH=src/python .venv/bin/python -u src/python/mcp/server.py
+```
+
+**Terminal 2 — Node.js Express Backend (port 3000):**
+```bash
+cd server
+npm install
+npm start
+```
+
+*(Alternatively, run both backend services in Docker using `cd server && docker build -t askdb-server . && docker run --env-file .env -p 3000:3000 askdb-server`.)*
+
+### 4. Start the Frontend
+
+**Terminal 3 — React + Vite Dev Server (port 5173):**
 ```bash
 cd client
 npm install
 npm run dev
 ```
 
-The frontend will start at `http://localhost:5174/` (or your configured Vite port).
-
-### 3. Build for Production
+### 5. Build for Production
 
 ```bash
 cd client
@@ -369,12 +403,12 @@ npm run build
 
 The production assets will be output to `client/dist`.
 
-### 4. Running the Workspace
+### 6. Running the Workspace
 
 Open your browser and navigate to:
-- **Landing Page**: `http://localhost:5174/`
+- **Landing Page**: `http://localhost:5173/`
 - **Login / Signup**: Click **Sign In** or **Get Started Free**
-- **Workspace**: Click **Open Workspace** or navigate to `http://localhost:5174/#workspace`
+- **Workspace**: Click **Open Workspace** or navigate to `http://localhost:5173/#workspace`
 
 ---
 

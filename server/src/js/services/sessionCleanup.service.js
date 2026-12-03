@@ -58,20 +58,28 @@ async function cleanupExpiredSessions() {
     }
 
     // 3. For users with NO active sessions remaining:
-    // Delete their documents from Qdrant and dispose their connection engines
-    for (const userId of fullyExpiredUserIds) {
-      try {
-        await pythonWorker.deleteUserDocuments(userId);
-      } catch (docErr) {
-        console.error(`[sessionCleanup] Error purging Qdrant docs for user ${userId}:`, docErr.message);
-      }
+    // Delete their documents from Qdrant and dispose their connection engines concurrently
+    // so an unreachable vector store never stalls session cleanup or DB engine disposal.
+    await Promise.allSettled(
+      fullyExpiredUserIds.map(async (userId) => {
+        const [docResult, engResult] = await Promise.allSettled([
+          pythonWorker.deleteUserDocuments(userId, 12000),
+          pythonWorker.removeUserEngines(userId),
+        ]);
 
-      try {
-        await pythonWorker.removeUserEngines(userId);
-      } catch (engErr) {
-        console.error(`[sessionCleanup] Error disposing engines for user ${userId}:`, engErr.message);
-      }
-    }
+        if (docResult.status === "rejected") {
+          console.warn(
+            `[sessionCleanup] Qdrant cleanup notice for user ${userId}: ${docResult.reason?.message || docResult.reason}`
+          );
+        }
+        if (engResult.status === "rejected") {
+          console.error(
+            `[sessionCleanup] Error disposing engines for user ${userId}:`,
+            engResult.reason?.message || engResult.reason
+          );
+        }
+      })
+    );
 
     // 4. Remove all expired session records from the database
     const deleteRes = await pool.query(

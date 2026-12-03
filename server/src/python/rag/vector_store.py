@@ -4,6 +4,7 @@ Connects to Qdrant Vector Database (Cloud or in-memory) to index schema embeddin
 and perform cosine similarity semantic searches.
 """
 
+import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 from langchain_core.documents import Document
@@ -26,10 +27,31 @@ class QdrantVectorStore:
             self.client = QdrantClient(
                 url=self.config.qdrant_url,
                 api_key=self.config.qdrant_api_key,
-                timeout=20,
+                timeout=8,
             )
 
         self._ensure_collection()
+
+    def _with_retry(self, fn, attempts: int = 2, delay_sec: float = 0.4):
+        """Execute a Qdrant operation with bounded retries on transient connection resets."""
+        last_exc = None
+        for attempt in range(attempts):
+            try:
+                return fn()
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc).lower()
+                transient = (
+                    "connection reset" in msg
+                    or "timed out" in msg
+                    or "timeout" in msg
+                    or "temporarily unavailable" in msg
+                    or "connection aborted" in msg
+                )
+                if not transient or attempt + 1 >= attempts:
+                    raise
+                time.sleep(delay_sec * (attempt + 1))
+        raise last_exc
 
     def _ensure_collection(self) -> None:
         """Create Qdrant collection and ensure full-text index with BM25 scoring."""
@@ -347,10 +369,12 @@ class QdrantVectorStore:
                 match=models.MatchValue(value=user_id),
             )
         ]
-        self.client.delete(
-            collection_name=self.collection_name,
-            points_selector=models.Filter(must=must),
-            wait=True,
+        self._with_retry(
+            lambda: self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=models.Filter(must=must),
+                wait=True,
+            )
         )
 
     def delete_by_connection(
@@ -392,10 +416,12 @@ class QdrantVectorStore:
                 )
             )
 
-        self.client.delete(
-            collection_name=self.collection_name,
-            points_selector=models.Filter(must=must),
-            wait=True,
+        self._with_retry(
+            lambda: self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=models.Filter(must=must),
+                wait=True,
+            )
         )
 
     def delete_connection_old_versions(

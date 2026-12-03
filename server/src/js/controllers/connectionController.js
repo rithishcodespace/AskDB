@@ -372,21 +372,22 @@ const connectConnection = async (req, res, next) => {
       });
     }
 
-    // Automated MCP-based schema extraction and RAG ingestion
-    let ragResult = null;
-    try {
-      ragResult = await pythonWorker.ingestSchema(userId, dbId);
-      const activeVer = ragResult?.active_version || ragResult?.data?.active_version;
-      if (activeVer) {
-        await pool.query(
-          "UPDATE public.database_connections SET schema_version = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
-          [activeVer, dbId, userId]
-        );
-        row.schema_version = activeVer;
-      }
-    } catch (ragErr) {
-      console.warn(`[connectionController] Schema RAG ingestion notice: ${ragErr.message}`);
-    }
+    // Trigger MCP-based schema extraction and RAG ingestion in the background
+    // so connecting a database does not block on optional Qdrant vector indexing.
+    pythonWorker
+      .ingestSchema(userId, dbId)
+      .then((ragResult) => {
+        const activeVer = ragResult?.active_version || ragResult?.data?.active_version;
+        if (activeVer) {
+          return pool.query(
+            "UPDATE public.database_connections SET schema_version = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
+            [activeVer, dbId, userId]
+          );
+        }
+      })
+      .catch((ragErr) => {
+        console.warn(`[connectionController] Schema RAG ingestion notice: ${ragErr.message}`);
+      });
 
     return res.status(200).json({
       success: true,
@@ -397,7 +398,6 @@ const connectConnection = async (req, res, next) => {
         latency_ms: engineRes?.latency_ms,
         driver: engineRes?.driver,
       },
-      rag_ingestion: ragResult?.data || ragResult,
     });
   } catch (error) {
     next(error);
