@@ -15,6 +15,8 @@ const {pool, connectDb} = require("./configs/database");
 const { pythonWorker } = require("./services/pythonWorker.service");
 const { startSessionCleanupWorker, stopSessionCleanupWorker } = require("./services/sessionCleanup.service");
 const { startSchemaCronWorker, stopSchemaCronWorker } = require("./services/schemaCron.service");
+const { requireAuth } = require("./middlewares/authMiddleware");
+const { getCircuitBreakerHealth } = require("./services/resilience/circuitBreaker.service");
 const PORT = process.env.PORT || 3000;
 
 app.use(cors({
@@ -39,6 +41,16 @@ app.get("/health", (req,res, next) => {
     catch(error){
         next(error);
     }
+});
+
+// Internal authenticated diagnostic endpoint for inspecting circuit breaker states
+app.get("/api/health/circuits", requireAuth, (req, res) => {
+    res.status(200).json({
+        success: true,
+        status: "UP",
+        timestamp: new Date().toISOString(),
+        circuits: getCircuitBreakerHealth(),
+    });
 });
 
 // Auth Routes (Google Login)

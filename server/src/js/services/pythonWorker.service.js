@@ -2,6 +2,7 @@ const { spawn } = require("child_process");
 const readline = require("readline");
 const path = require("path");
 const fs = require("fs");
+const { executeWithBreaker } = require("./resilience/circuitBreaker.service");
 
 class PythonWorkerService {
   constructor() {
@@ -270,19 +271,25 @@ class PythonWorkerService {
 
   /**
    * Run MCP-based schema extraction and RAG ingestion for a connected database.
+   * Protected by the independent 'embedding' circuit breaker.
    */
   async ingestSchema(userId, databaseId, options = {}) {
-    return this.sendRequest(
-      "ingest_schema",
-      {
-        user_id: String(userId),
-        database_id: String(databaseId),
-        connection_id: String(databaseId),
-        schema_name: options.schemaName || null,
-        enrich: Boolean(options.enrich),
-        safe_swap: options.safeSwap !== false,
-      },
-      45000
+    return executeWithBreaker(
+      "embedding",
+      () =>
+        this.sendRequest(
+          "ingest_schema",
+          {
+            user_id: String(userId),
+            database_id: String(databaseId),
+            connection_id: String(databaseId),
+            schema_name: options.schemaName || null,
+            enrich: Boolean(options.enrich),
+            safe_swap: options.safeSwap !== false,
+          },
+          45000
+        ),
+      { correlationId: options.correlationId || null }
     );
   }
 
@@ -305,32 +312,44 @@ class PythonWorkerService {
 
   /**
    * Run failure-safe versioned index-and-swap re-indexing for a database connection.
+   * Protected by the independent 'embedding' circuit breaker.
    */
   async reindexSchema(userId, databaseId, options = {}) {
-    return this.sendRequest(
-      "reindex_schema",
-      {
-        user_id: String(userId),
-        database_id: String(databaseId),
-        connection_id: String(databaseId),
-        schema_name: options.schemaName || null,
-        enrich: Boolean(options.enrich),
-        safe_swap: options.safeSwap !== false,
-      },
-      45000
+    return executeWithBreaker(
+      "embedding",
+      () =>
+        this.sendRequest(
+          "reindex_schema",
+          {
+            user_id: String(userId),
+            database_id: String(databaseId),
+            connection_id: String(databaseId),
+            schema_name: options.schemaName || null,
+            enrich: Boolean(options.enrich),
+            safe_swap: options.safeSwap !== false,
+          },
+          45000
+        ),
+      { correlationId: options.correlationId || null }
     );
   }
 
   /**
    * Delete all Qdrant documents belonging to a user (e.g. on JWT/session expiration).
+   * Protected by the independent 'qdrant' circuit breaker.
    */
-  async deleteUserDocuments(userId, timeoutMs = 12000) {
-    return this.sendRequest(
-      "delete_user_documents",
-      {
-        user_id: String(userId),
-      },
-      timeoutMs
+  async deleteUserDocuments(userId, timeoutMs = 12000, options = {}) {
+    return executeWithBreaker(
+      "qdrant",
+      () =>
+        this.sendRequest(
+          "delete_user_documents",
+          {
+            user_id: String(userId),
+          },
+          timeoutMs
+        ),
+      { correlationId: options?.correlationId || null }
     );
   }
 
@@ -345,24 +364,36 @@ class PythonWorkerService {
 
   /**
    * Delete Qdrant documents belonging to a specific user and connection.
+   * Protected by the independent 'qdrant' circuit breaker.
    */
-  async deleteConnectionDocuments(userId, connectionId) {
-    return this.sendRequest("delete_connection_documents", {
-      user_id: String(userId),
-      connection_id: String(connectionId),
-      database_id: String(connectionId),
-    });
+  async deleteConnectionDocuments(userId, connectionId, options = {}) {
+    return executeWithBreaker(
+      "qdrant",
+      () =>
+        this.sendRequest("delete_connection_documents", {
+          user_id: String(userId),
+          connection_id: String(connectionId),
+          database_id: String(connectionId),
+        }),
+      { correlationId: options?.correlationId || null }
+    );
   }
 
   /**
    * Count Qdrant documents matching filters (user_id, connection_id, index_version).
+   * Protected by the independent 'qdrant' circuit breaker.
    */
-  async countDocuments(userId = null, connectionId = null, indexVersion = null) {
-    return this.sendRequest("count_documents", {
-      user_id: userId !== null ? String(userId) : null,
-      connection_id: connectionId !== null ? String(connectionId) : null,
-      index_version: indexVersion !== null ? parseInt(indexVersion, 10) : null,
-    });
+  async countDocuments(userId = null, connectionId = null, indexVersion = null, options = {}) {
+    return executeWithBreaker(
+      "qdrant",
+      () =>
+        this.sendRequest("count_documents", {
+          user_id: userId !== null ? String(userId) : null,
+          connection_id: connectionId !== null ? String(connectionId) : null,
+          index_version: indexVersion !== null ? parseInt(indexVersion, 10) : null,
+        }),
+      { correlationId: options?.correlationId || null }
+    );
   }
 
   /**
@@ -390,15 +421,27 @@ class PythonWorkerService {
    * @returns {Promise<Object>} Object containing retrieved documents, scores, and markdown schema_context.
    */
   async retrieveSchema(query, options = {}) {
-    return this.sendRequest("retrieve_schema", {
-      query: String(query || ""),
-      prompt: String(query || ""),
-      user_id: options.userId ? String(options.userId) : null,
-      connection_id: options.connectionId ? String(options.connectionId) : null,
-      database_id: options.connectionId ? String(options.connectionId) : null,
-      index_version: options.indexVersion !== undefined && options.indexVersion !== null ? Number(options.indexVersion) : null,
-      top_k: options.topK || options.top_k || 5,
-    }, 25000);
+    return executeWithBreaker(
+      "qdrant",
+      () =>
+        this.sendRequest(
+          "retrieve_schema",
+          {
+            query: String(query || ""),
+            prompt: String(query || ""),
+            user_id: options.userId ? String(options.userId) : null,
+            connection_id: options.connectionId ? String(options.connectionId) : null,
+            database_id: options.connectionId ? String(options.connectionId) : null,
+            index_version:
+              options.indexVersion !== undefined && options.indexVersion !== null
+                ? Number(options.indexVersion)
+                : null,
+            top_k: options.topK || options.top_k || 5,
+          },
+          25000
+        ),
+      { correlationId: options.correlationId || null }
+    );
   }
 
   /**
@@ -424,14 +467,23 @@ class PythonWorkerService {
    * @returns {Promise<Object>} Final sanitized agent response.
    */
   async runAgent(prompt, options = {}) {
-    return this.sendRequest("run_agent", {
-      prompt: String(prompt || ""),
-      query: String(prompt || ""),
-      user_id: options.userId ? String(options.userId) : "default_user",
-      connection_id: options.connectionId ? String(options.connectionId) : null,
-      max_retries: options.maxRetries || 3,
-      max_react_steps: options.maxReactSteps || 3,
-    }, 45000);
+    return executeWithBreaker(
+      "llm",
+      () =>
+        this.sendRequest(
+          "run_agent",
+          {
+            prompt: String(prompt || ""),
+            query: String(prompt || ""),
+            user_id: options.userId ? String(options.userId) : "default_user",
+            connection_id: options.connectionId ? String(options.connectionId) : null,
+            max_retries: options.maxRetries || 3,
+            max_react_steps: options.maxReactSteps || 3,
+          },
+          45000
+        ),
+      { correlationId: options.correlationId || null }
+    );
   }
 
   /**

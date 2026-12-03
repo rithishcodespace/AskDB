@@ -161,8 +161,14 @@ const queryChat = async (req, res, next) => {
     }
 
     // Input allowed -> Proceed with RAG schema retrieval and LangGraph ReAct Agent!
+    const correlationId =
+      req.headers["x-request-id"] ||
+      req.headers["x-correlation-id"] ||
+      `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
     let ragResult = null;
     let agentResult = null;
+    let llmUnavailableError = null;
 
     if (connectionId) {
       // Full LangGraph ReAct Agent Workflow (Analysis -> RAG -> ReAct -> SQL -> AST Guard -> Execution -> Answer -> Viz -> Output Guard)
@@ -172,10 +178,43 @@ const queryChat = async (req, res, next) => {
           connectionId,
           maxRetries: 3,
           maxReactSteps: 3,
+          correlationId,
         });
       } catch (agentErr) {
-        console.warn(`[chatController] LangGraph ReAct agent execution notice: ${agentErr.message}`);
+        console.warn(`[chatController] LangGraph ReAct agent execution notice (${correlationId}): ${agentErr.message}`);
+        if (agentErr?.isCircuitOpen || agentErr?.dependency === "llm") {
+          llmUnavailableError = agentErr;
+        }
       }
+    }
+
+    // If LLM circuit is open, stop generation attempts and return a clear unavailability message without fabricating SQL
+    if (llmUnavailableError) {
+      const executionTimeMs = Date.now() - startTime;
+      const msg =
+        llmUnavailableError.message ||
+        "SQL generation is temporarily unavailable. Please try again shortly.";
+      return res.status(503).json({
+        success: false,
+        status: "dependency_unavailable",
+        dependency: "llm",
+        message: msg,
+        answer: msg,
+        textResult: msg,
+        sql: null,
+        data: {
+          prompt: String(prompt || "").trim(),
+          query: String(prompt || "").trim(),
+          connectionId: connectionId ? `conn-${connectionId}` : null,
+          status: "dependency_unavailable",
+          dependency: "llm",
+          answer: msg,
+          textResult: msg,
+          sql: null,
+          executionTimeMs,
+        },
+        executionTimeMs,
+      });
     }
 
     // Call retriever.py via Python worker IPC if agent was not invoked or did not retrieve docs
@@ -185,9 +224,10 @@ const queryChat = async (req, res, next) => {
           userId,
           connectionId,
           topK: req.body?.top_k || req.body?.topK || 5,
+          correlationId,
         });
       } catch (ragErr) {
-        console.warn(`[chatController] RAG schema retrieval notice: ${ragErr.message}`);
+        console.warn(`[chatController] RAG schema retrieval notice (${correlationId}): ${ragErr.message}`);
       }
     }
 
