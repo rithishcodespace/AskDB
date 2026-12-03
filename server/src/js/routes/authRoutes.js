@@ -10,6 +10,9 @@ const {
   cleanupSessionsEndpoint,
 } = require("../controllers/authController");
 const { requireAuth } = require("../middlewares/authMiddleware");
+const { authLimiter } = require("../middlewares/rateLimitMiddleware");
+
+router.use(authLimiter);
 
 // Standard Google OAuth 2.0 Authorization Code flow
 router.get("/google", initiateGoogleRedirect);

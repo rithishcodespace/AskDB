@@ -19,6 +19,8 @@ const { requireAuth } = require("./middlewares/authMiddleware");
 const { getCircuitBreakerHealth } = require("./services/resilience/circuitBreaker.service");
 const PORT = process.env.PORT || 3000;
 
+app.set("trust proxy", 1);
+
 app.use(cors({
     origin: true,
     credentials:true,

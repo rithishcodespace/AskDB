@@ -1,6 +1,7 @@
 const express = require("express");
 const { WebSocketServer, WebSocket } = require("ws");
 const { requireAuth, authenticateWebSocket } = require("../middlewares/authMiddleware");
+const { voiceLimiter, createWsUpgradeLimiter } = require("../middlewares/rateLimitMiddleware");
 const {
   DEFAULT_LANGUAGE,
   isDeepgramConfigured,
@@ -14,6 +15,8 @@ const router = express.Router();
 const MAX_AUDIO_CHUNK_BYTES = 512 * 1024;
 const MAX_PENDING_CHUNKS = 25;
 const FINALIZE_TIMEOUT_MS = 3000;
+
+router.use(voiceLimiter);
 
 /**
  * GET /api/voice/status
@@ -34,6 +37,7 @@ router.get("/status", requireAuth, (req, res) => {
 function attachVoiceWebSocketServer(httpServer, options = {}) {
   const authenticate = options.authenticate || authenticateWebSocket;
   const createSession = options.createSession || createLiveTranscriptionSession;
+  const allowWsUpgrade = options.allowUpgrade || createWsUpgradeLimiter();
 
   const wss = new WebSocketServer({
     noServer: true,
@@ -51,6 +55,21 @@ function attachVoiceWebSocketServer(httpServer, options = {}) {
     }
 
     if (pathname !== "/api/voice/stream") {
+      return;
+    }
+
+    if (!allowWsUpgrade(req)) {
+      socket.write(
+        "HTTP/1.1 429 Too Many Requests\r\n" +
+          "Content-Type: application/json\r\n" +
+          "Connection: close\r\n\r\n" +
+          JSON.stringify({
+            success: false,
+            code: "RATE_LIMIT_EXCEEDED",
+            message: "Too many voice streaming connections. Please wait and try again.",
+          })
+      );
+      socket.destroy();
       return;
     }
 
