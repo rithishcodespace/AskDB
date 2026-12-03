@@ -45,6 +45,11 @@ import mysqlLogo from './assets/mysql-exact-tight.png';
 import SchemaVisualizer from './SchemaVisualizer';
 import QueryChart from './components/visualization/QueryChart';
 import ResponseRenderer from './components/chat/ResponseRenderer';
+import AgentProgress from './components/chat/AgentProgress';
+import {
+  createInitialAgentStages,
+  applyProgressEvent,
+} from './components/chat/agentProgressUtils';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 import { useVoiceQuery } from './hooks/useVoiceQuery';
 
@@ -1240,6 +1245,8 @@ export default function WorkspacePage({ user, onLogout }) {
       id: tempId,
       question: cleanText,
       isLoading: true, // Key flag for generation wait animation
+      stages: createInitialAgentStages(),
+      progressMessage: 'Connecting to AskDB AI agent...',
       time: 'Generating...',
       sql: null,
       columns: [],
@@ -1248,7 +1255,7 @@ export default function WorkspacePage({ user, onLogout }) {
       visualization: null,
     };
 
-    // 1. Immediately render user question and generation animation in UI!
+    // 1. Immediately render user question and live progress tracker in UI!
     setChatHistory((prev) => [...prev, pendingQuery]);
 
     setTimeout(() => {
@@ -1263,8 +1270,55 @@ export default function WorkspacePage({ user, onLogout }) {
     let vizConfig = null;
     let isBlocked = false;
 
+    const applyFinalPayload = (json, statusOk = true) => {
+      if (!json) return;
+      if (json.blocked || !statusOk) {
+        isBlocked = Boolean(json.blocked);
+        if (json.blocked) {
+          sql = null;
+          cols = [];
+          rows = [];
+          textResult = json.message || json.data?.message || 'Query blocked by safety guardrails.';
+        } else {
+          textResult = json.answer || json.textResult || json.message || 'Failed to process query.';
+        }
+        if (json.executionTimeMs) latency = `${json.executionTimeMs}ms`;
+        return;
+      }
+
+      if (json?.data) {
+        if (json.data.sql) sql = json.data.sql;
+        if (Array.isArray(json.data.columns)) cols = json.data.columns;
+        if (Array.isArray(json.data.rows)) rows = json.data.rows;
+        if (json.data.textResult || json.data.text_result) {
+          textResult = json.data.textResult || json.data.text_result;
+        } else if (typeof json.data.answer === 'string') {
+          textResult = json.data.answer;
+        } else if (typeof json.data.response === 'string') {
+          textResult = json.data.response;
+        } else if (typeof json.data.text === 'string') {
+          textResult = json.data.text;
+        } else if (typeof json.data.message === 'string') {
+          textResult = json.data.message;
+        } else if (typeof json.data.schema_context === 'string') {
+          textResult = json.data.schema_context;
+        } else if (typeof json.data.rows === 'string') {
+          textResult = json.data.rows;
+        }
+        if (json.data.visualization) vizConfig = json.data.visualization;
+        if (json.data.executionTimeMs) latency = `${json.data.executionTimeMs}ms`;
+
+        if (!sql && (!cols || cols.length === 0) && (!rows || rows.length === 0) && !textResult) {
+          textResult = json.data.schema_context || 'Query processed successfully.';
+        }
+      }
+    };
+
     try {
-      const headers = { 'Content-Type': 'application/json' };
+      const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      };
       if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
       const res = await fetch(`${API_URL}/api/chat/query`, {
         method: 'POST',
@@ -1272,7 +1326,8 @@ export default function WorkspacePage({ user, onLogout }) {
         credentials: 'include',
         body: JSON.stringify({
           prompt: cleanText,
-          connectionId: connectedDb?.id || connectedDb?.dbId || null
+          connectionId: connectedDb?.id || connectedDb?.dbId || null,
+          stream: true,
         })
       });
       if (res.status === 401) {
@@ -1280,49 +1335,80 @@ export default function WorkspacePage({ user, onLogout }) {
         setIsGenerating(false);
         return;
       }
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.data) {
-          if (json.data.sql) sql = json.data.sql;
-          if (Array.isArray(json.data.columns)) cols = json.data.columns;
-          if (Array.isArray(json.data.rows)) rows = json.data.rows;
-          if (json.data.textResult || json.data.text_result) {
-            textResult = json.data.textResult || json.data.text_result;
-          } else if (typeof json.data.answer === 'string') {
-            textResult = json.data.answer;
-          } else if (typeof json.data.response === 'string') {
-            textResult = json.data.response;
-          } else if (typeof json.data.text === 'string') {
-            textResult = json.data.text;
-          } else if (typeof json.data.message === 'string') {
-            textResult = json.data.message;
-          } else if (typeof json.data.schema_context === 'string') {
-            textResult = json.data.schema_context;
-          } else if (typeof json.data.rows === 'string') {
-            textResult = json.data.rows;
-          }
-          if (json.data.visualization) vizConfig = json.data.visualization;
-          if (json.data.executionTimeMs) latency = `${json.data.executionTimeMs}ms`;
 
-          // If no tabular rows or sql were returned, ensure textResult is never null
-          if (!sql && (!cols || cols.length === 0) && (!rows || rows.length === 0) && !textResult) {
-            textResult = json.data.schema_context || 'Query processed successfully.';
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        const processEventBlock = (block) => {
+          const lines = block.split(/\r?\n/);
+          let eventName = 'message';
+          const dataLines = [];
+
+          for (const line of lines) {
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+
+          if (dataLines.length === 0) return;
+          const rawData = dataLines.join('\n');
+          let parsed;
+          try {
+            parsed = JSON.parse(rawData);
+          } catch {
+            return;
+          }
+
+          if (eventName === 'progress') {
+            setChatHistory((prev) =>
+              prev.map((item) =>
+                item.id === tempId
+                  ? {
+                      ...item,
+                      stages: applyProgressEvent(item.stages || [], parsed),
+                      progressMessage: parsed.message || item.progressMessage,
+                    }
+                  : item
+              )
+            );
+          } else if (eventName === 'result') {
+            applyFinalPayload(parsed, Boolean(parsed?.success !== false));
+          } else if (eventName === 'error') {
+            textResult = parsed?.message || 'An error occurred while processing your query.';
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() || '';
+
+          for (const block of blocks) {
+            if (block.trim()) {
+              processEventBlock(block);
+            }
           }
         }
+
+        if (buffer.trim()) {
+          processEventBlock(buffer);
+        }
+      } else if (res.ok) {
+        const json = await res.json();
+        applyFinalPayload(json, true);
       } else {
         const errorJson = await res.json().catch(() => ({}));
-        isBlocked = Boolean(errorJson.blocked);
-        if (errorJson.blocked || res.status === 400) {
-          sql = null;
-          cols = [];
-          rows = [];
-          textResult = errorJson.message || errorJson.data?.message || 'Query blocked by safety guardrails.';
-        } else {
-          textResult = errorJson.message || 'Failed to process query.';
-        }
-        if (errorJson.executionTimeMs) latency = `${errorJson.executionTimeMs}ms`;
+        applyFinalPayload(errorJson, false);
       }
-    } catch (e) {
+    } catch {
       textResult = 'Network or connection error. Please try again.';
     } finally {
       setIsGenerating(false);
@@ -1802,34 +1888,10 @@ export default function WorkspacePage({ user, onLogout }) {
 
                       <div className="flex-1 min-w-0 space-y-3">
                         {item.isLoading ? (
-                          /* ChatGPT-style Thinking & Generation Wait Animation */
-                          <div className="rounded-2xl border border-purple-100/90 bg-gradient-to-r from-purple-50/70 via-slate-50/40 to-purple-50/30 p-4 shadow-2xs space-y-3 transition-all animate-in fade-in duration-300">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-purple-100 text-purple-700 text-[11.5px] font-bold">
-                                  <Sparkles size={12} className="text-purple-600 animate-spin" style={{ animationDuration: '3s' }} />
-                                  <span>Thinking & generating...</span>
-                                </span>
-                                <span className="text-[12px] text-slate-400 font-medium hidden sm:inline">
-                                  Retrieving schema & validating SQL
-                                </span>
-                              </div>
-
-                              {/* ChatGPT 3-dot bouncing wave typing indicator */}
-                              <div className="flex items-center gap-1 px-1.5 py-0.5">
-                                <span className="h-2 w-2 rounded-full bg-purple-600 animate-bounce [animation-delay:-0.3s]"></span>
-                                <span className="h-2 w-2 rounded-full bg-purple-600 animate-bounce [animation-delay:-0.15s]"></span>
-                                <span className="h-2 w-2 rounded-full bg-purple-600 animate-bounce"></span>
-                              </div>
-                            </div>
-
-                            {/* Shimmer skeleton lines simulating incoming response */}
-                            <div className="space-y-2 pt-1">
-                              <div className="h-3.5 bg-gradient-to-r from-purple-200/50 via-slate-200/60 to-purple-200/50 rounded-full w-4/5 animate-pulse"></div>
-                              <div className="h-3 bg-gradient-to-r from-purple-100/60 via-slate-100 to-purple-100/60 rounded-full w-3/5 animate-pulse [animation-delay:0.2s]"></div>
-                              <div className="h-3 bg-gradient-to-r from-purple-100/40 via-slate-100/60 to-purple-100/40 rounded-full w-2/5 animate-pulse [animation-delay:0.4s]"></div>
-                            </div>
-                          </div>
+                          <AgentProgress
+                            stages={item.stages}
+                            activeMessage={item.progressMessage}
+                          />
                         ) : (
                           <ResponseRenderer
                             item={item}

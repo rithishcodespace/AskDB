@@ -143,11 +143,20 @@ class PythonWorkerService {
       return;
     }
 
-    const { id, success, data, error } = response;
+    const { id, type, event, success, data, error } = response;
     if (!id) return;
 
     const pending = this.pendingRequests.get(id);
     if (!pending) return;
+
+    if (type === "progress") {
+      if (typeof pending.onProgress === "function" && event) {
+        try {
+          pending.onProgress(event);
+        } catch (_) {}
+      }
+      return;
+    }
 
     clearTimeout(pending.timer);
     this.pendingRequests.delete(id);
@@ -173,7 +182,7 @@ class PythonWorkerService {
   /**
    * Send a JSON-line command to the worker and await correlated response.
    */
-  async sendRequest(action, payload = {}, timeoutMs = 35000) {
+  async sendRequest(action, payload = {}, timeoutMs = 35000, onProgress = null) {
     if (!this.child || this.child.killed) {
       this.start();
     }
@@ -194,7 +203,7 @@ class PythonWorkerService {
         }
       }, timeoutMs);
 
-      this.pendingRequests.set(id, { resolve, reject, timer });
+      this.pendingRequests.set(id, { resolve, reject, timer, onProgress });
 
       try {
         const message = JSON.stringify({ id, action, payload }) + "\n";
@@ -479,8 +488,10 @@ class PythonWorkerService {
             connection_id: options.connectionId ? String(options.connectionId) : null,
             max_retries: options.maxRetries || 3,
             max_react_steps: options.maxReactSteps || 3,
+            stream: Boolean(options.onProgress),
           },
-          45000
+          45000,
+          options.onProgress || null
         ),
       { correlationId: options.correlationId || null }
     );

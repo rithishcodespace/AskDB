@@ -13,7 +13,8 @@ Assembles and compiles the full LangGraph state graph connecting:
 """
 
 import logging
-from typing import Any, Dict, Optional, cast
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, Optional, cast
 
 from langgraph.graph import END, START, StateGraph
 
@@ -193,12 +194,73 @@ def build_askdb_graph() -> Any:
 askdb_graph_app = build_askdb_graph().compile()
 
 
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# Map LangGraph internal node names to user-facing progress stages
+_STAGE_SEQUENCE = [
+    "Retrieving Schema",
+    "Generating SQL",
+    "Validating AST",
+    "Executing SQL",
+    "Building Chart",
+]
+
+_NODE_TO_STAGE = {
+    "analyze_question": "Retrieving Schema",
+    "understand_intent": "Retrieving Schema",
+    "retrieve_schema": "Retrieving Schema",
+    "react_decide": "Generating SQL",
+    "execute_tool": "Generating SQL",
+    "observe_tool": "Generating SQL",
+    "generate_sql": "Generating SQL",
+    "self_correct": "Generating SQL",
+    "request_clarification": "Generating SQL",
+    "validate_sql": "Validating AST",
+    "capture_val_error": "Validating AST",
+    "execute_sql": "Executing SQL",
+    "capture_db_error": "Executing SQL",
+    "analyze_results": "Building Chart",
+    "generate_answer": "Building Chart",
+    "generate_viz": "Building Chart",
+    "sanitize_output": "Building Chart",
+    "return_error": "Building Chart",
+}
+
+_STAGE_MESSAGES = {
+    "Retrieving Schema": {
+        "started": "Retrieving relevant database schema and relationships...",
+        "completed": "Database schema context loaded.",
+    },
+    "Generating SQL": {
+        "started": "Generating dialect-specific SQL query...",
+        "completed": "SQL query generated.",
+    },
+    "Validating AST": {
+        "started": "Validating SQL syntax and read-only guardrails...",
+        "completed": "SQL AST validation passed.",
+        "failed": "SQL validation failed; attempting self-correction.",
+    },
+    "Executing SQL": {
+        "started": "Executing read-only SQL query via MCP...",
+        "completed": "Query executed successfully.",
+        "failed": "Database execution failed.",
+    },
+    "Building Chart": {
+        "started": "Synthesizing answer and visualization specification...",
+        "completed": "Response and chart ready.",
+    },
+}
+
+
 def run_agent(
     question: str,
     user_id: str = "default_user",
     connection_id: Optional[str] = None,
     max_retries: int = 3,
     max_react_steps: int = 3,
+    on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """Execute the AskDB LangGraph ReAct agent workflow on a user question.
 
@@ -208,6 +270,7 @@ def run_agent(
         connection_id: Optional database connection ID.
         max_retries: Maximum self-correction retry budget.
         max_react_steps: Maximum MCP tool calls in ReAct loop.
+        on_progress: Optional callback invoked with structured stage progress events.
 
     Returns:
         Structured dictionary containing answer, sql, rows, columns, visualization, and metadata.
@@ -225,10 +288,89 @@ def run_agent(
     }
 
     try:
-        final_state = askdb_graph_app.invoke(initial_state)
-        return final_state.get("final_response") or {}
+        if on_progress is None:
+            final_state = askdb_graph_app.invoke(initial_state)
+            return final_state.get("final_response") or {}
+
+        active_stage: Optional[str] = "Retrieving Schema"
+        completed_stages = set()
+        final_response: Dict[str, Any] = {}
+
+        def _emit(stage: str, status: str, message: Optional[str] = None) -> None:
+            msg = message or _STAGE_MESSAGES.get(stage, {}).get(status, f"{stage} {status}")
+            on_progress({
+                "node": stage,
+                "status": status,
+                "message": msg,
+                "timestamp": _iso_now(),
+            })
+
+        _emit("Retrieving Schema", "started")
+
+        for update in askdb_graph_app.stream(initial_state, stream_mode="updates"):
+            if not isinstance(update, dict):
+                continue
+
+            for node_name, node_output in update.items():
+                if isinstance(node_output, dict) and node_output.get("final_response"):
+                    final_response = node_output["final_response"]
+
+                stage = _NODE_TO_STAGE.get(node_name)
+                if not stage:
+                    continue
+
+                if stage != active_stage:
+                    if active_stage and active_stage not in completed_stages:
+                        _emit(active_stage, "completed")
+                        completed_stages.add(active_stage)
+                    active_stage = stage
+                    if stage not in completed_stages:
+                        _emit(stage, "started")
+
+                # Emit stage completion/failure on terminal node of each stage
+                if node_name == "retrieve_schema" and stage not in completed_stages:
+                    _emit(stage, "completed")
+                    completed_stages.add(stage)
+                    active_stage = "Generating SQL"
+                    _emit("Generating SQL", "started")
+                elif node_name == "generate_sql" and stage not in completed_stages:
+                    _emit(stage, "completed")
+                    completed_stages.add(stage)
+                    active_stage = "Validating AST"
+                    _emit("Validating AST", "started")
+                elif node_name == "validate_sql":
+                    if isinstance(node_output, dict) and node_output.get("validation_passed") is False:
+                        _emit("Validating AST", "failed")
+                    elif "Validating AST" not in completed_stages:
+                        _emit("Validating AST", "completed")
+                        completed_stages.add("Validating AST")
+                        active_stage = "Executing SQL"
+                        _emit("Executing SQL", "started")
+                elif node_name == "execute_sql":
+                    if isinstance(node_output, dict) and node_output.get("execution_passed") is False:
+                        _emit("Executing SQL", "failed")
+                    elif "Executing SQL" not in completed_stages:
+                        _emit("Executing SQL", "completed")
+                        completed_stages.add("Executing SQL")
+                        active_stage = "Building Chart"
+                        _emit("Building Chart", "started")
+                elif node_name == "sanitize_output" and "Building Chart" not in completed_stages:
+                    _emit("Building Chart", "completed")
+                    completed_stages.add("Building Chart")
+
+        if active_stage and active_stage not in completed_stages and active_stage in _STAGE_SEQUENCE:
+            _emit(active_stage, "completed")
+
+        return final_response
     except Exception as exc:
         logger.error(f"Error during LangGraph agent execution: {exc}")
+        if on_progress is not None:
+            on_progress({
+                "node": "Building Chart",
+                "status": "failed",
+                "message": "Agent encountered an error while processing the query.",
+                "timestamp": _iso_now(),
+            })
         return {
             "success": False,
             "status": "error",

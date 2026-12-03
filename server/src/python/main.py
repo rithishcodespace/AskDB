@@ -419,6 +419,14 @@ def handle_request(raw_line: str) -> None:
             connection_id = payload.get("connection_id") or payload.get("connectionId") or payload.get("database_id")
             max_retries = int(payload.get("max_retries", 3))
             max_react_steps = int(payload.get("max_react_steps", 3))
+            stream_progress = bool(payload.get("stream", False))
+
+            def _progress_callback(evt: Dict[str, Any]) -> None:
+                send_response({
+                    "id": req_id,
+                    "type": "progress",
+                    "event": evt,
+                })
 
             from agent.graph import run_agent
             result = run_agent(
@@ -427,6 +435,7 @@ def handle_request(raw_line: str) -> None:
                 connection_id=str(connection_id) if connection_id else None,
                 max_retries=max_retries,
                 max_react_steps=max_react_steps,
+                on_progress=_progress_callback if stream_progress else None,
             )
             send_response({
                 "id": req_id,

@@ -62,6 +62,46 @@ const resolveUserId = async (req) => {
  * 4. Returns real retrieved schema documents and markdown schema context without any mock data.
  */
 const queryChat = async (req, res, next) => {
+  const wantsSse = Boolean(
+    req.headers.accept?.includes("text/event-stream") ||
+      req.body?.stream === true ||
+      req.query?.stream === "true"
+  );
+
+  let clientDisconnected = false;
+  let sseInitialized = false;
+
+  const initSse = () => {
+    if (sseInitialized || !wantsSse) return;
+    sseInitialized = true;
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+  };
+
+  const sendSseEvent = (eventName, payload) => {
+    if (!wantsSse || clientDisconnected || res.writableEnded) return;
+    initSse();
+    res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  const endSse = () => {
+    if (wantsSse && !res.writableEnded) {
+      res.end();
+    }
+  };
+
+  if (wantsSse) {
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
+    });
+  }
+
   try {
     const startTime = Date.now();
     const prompt =
@@ -99,6 +139,10 @@ const queryChat = async (req, res, next) => {
       } catch (_) {}
     }
 
+    if (wantsSse) {
+      initSse();
+    }
+
     // -------------------------------------------------------------------------
     // Guardrail Protection Layer:
     // 1. Input Validation
@@ -108,7 +152,7 @@ const queryChat = async (req, res, next) => {
     // -------------------------------------------------------------------------
     if (!prompt || !String(prompt).trim()) {
       const executionTimeMs = Date.now() - startTime;
-      return res.status(400).json({
+      const errPayload = {
         success: false,
         blocked: true,
         guardrail: "input_guard",
@@ -126,7 +170,13 @@ const queryChat = async (req, res, next) => {
           executionTimeMs,
         },
         executionTimeMs,
-      });
+      };
+      if (wantsSse) {
+        sendSseEvent("result", errPayload);
+        sendSseEvent("done", { success: false });
+        return endSse();
+      }
+      return res.status(400).json(errPayload);
     }
 
     let guardResult = null;
@@ -139,7 +189,7 @@ const queryChat = async (req, res, next) => {
     // Decision: If input is blocked, DO NOT proceed with RAG or MCP. Return feedback to user immediately.
     if (guardResult && guardResult.allowed === false) {
       const executionTimeMs = Date.now() - startTime;
-      return res.status(400).json({
+      const blockedPayload = {
         success: false,
         blocked: true,
         guardrail: "input_guard",
@@ -157,7 +207,13 @@ const queryChat = async (req, res, next) => {
           executionTimeMs,
         },
         executionTimeMs,
-      });
+      };
+      if (wantsSse) {
+        sendSseEvent("result", blockedPayload);
+        sendSseEvent("done", { success: false });
+        return endSse();
+      }
+      return res.status(400).json(blockedPayload);
     }
 
     // Input allowed -> Proceed with RAG schema retrieval and LangGraph ReAct Agent!
@@ -179,11 +235,23 @@ const queryChat = async (req, res, next) => {
           maxRetries: 3,
           maxReactSteps: 3,
           correlationId,
+          onProgress: wantsSse
+            ? (evt) => {
+                sendSseEvent("progress", evt);
+              }
+            : undefined,
         });
       } catch (agentErr) {
         console.warn(`[chatController] LangGraph ReAct agent execution notice (${correlationId}): ${agentErr.message}`);
         if (agentErr?.isCircuitOpen || agentErr?.dependency === "llm") {
           llmUnavailableError = agentErr;
+        } else if (wantsSse) {
+          sendSseEvent("progress", {
+            node: "Generating SQL",
+            status: "failed",
+            message: "Unable to complete agent execution.",
+            timestamp: new Date().toISOString(),
+          });
         }
       }
     }
@@ -194,7 +262,7 @@ const queryChat = async (req, res, next) => {
       const msg =
         llmUnavailableError.message ||
         "SQL generation is temporarily unavailable. Please try again shortly.";
-      return res.status(503).json({
+      const unavailPayload = {
         success: false,
         status: "dependency_unavailable",
         dependency: "llm",
@@ -214,11 +282,31 @@ const queryChat = async (req, res, next) => {
           executionTimeMs,
         },
         executionTimeMs,
-      });
+      };
+      if (wantsSse) {
+        sendSseEvent("progress", {
+          node: "Generating SQL",
+          status: "failed",
+          message: msg,
+          timestamp: new Date().toISOString(),
+        });
+        sendSseEvent("result", unavailPayload);
+        sendSseEvent("done", { success: false });
+        return endSse();
+      }
+      return res.status(503).json(unavailPayload);
     }
 
     // Call retriever.py via Python worker IPC if agent was not invoked or did not retrieve docs
     if (!agentResult || !agentResult.retrieved_documents) {
+      if (wantsSse && !connectionId) {
+        sendSseEvent("progress", {
+          node: "Retrieving Schema",
+          status: "started",
+          message: "Retrieving relevant database schema context...",
+          timestamp: new Date().toISOString(),
+        });
+      }
       try {
         ragResult = await pythonWorker.retrieveSchema(prompt, {
           userId,
@@ -226,8 +314,24 @@ const queryChat = async (req, res, next) => {
           topK: req.body?.top_k || req.body?.topK || 5,
           correlationId,
         });
+        if (wantsSse && !connectionId) {
+          sendSseEvent("progress", {
+            node: "Retrieving Schema",
+            status: "completed",
+            message: "Schema context retrieved.",
+            timestamp: new Date().toISOString(),
+          });
+        }
       } catch (ragErr) {
         console.warn(`[chatController] RAG schema retrieval notice (${correlationId}): ${ragErr.message}`);
+        if (wantsSse && !connectionId) {
+          sendSseEvent("progress", {
+            node: "Retrieving Schema",
+            status: "failed",
+            message: "Schema retrieval failed.",
+            timestamp: new Date().toISOString(),
+          });
+        }
       }
     }
 
@@ -284,7 +388,7 @@ const queryChat = async (req, res, next) => {
       };
     }
 
-    return res.status(200).json({
+    const finalPayload = {
       success: true,
       data: responseData,
       // Direct top-level fields for easy inspection in Postman and clients
@@ -305,8 +409,23 @@ const queryChat = async (req, res, next) => {
       visualization: responseData.visualization,
       status: responseData.status,
       executionTimeMs,
-    });
+    };
+
+    if (wantsSse) {
+      sendSseEvent("result", finalPayload);
+      sendSseEvent("done", { success: true });
+      return endSse();
+    }
+
+    return res.status(200).json(finalPayload);
   } catch (error) {
+    if (wantsSse) {
+      sendSseEvent("error", {
+        success: false,
+        message: "An unexpected error occurred while processing your query.",
+      });
+      return endSse();
+    }
     next(error);
   }
 };
