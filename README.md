@@ -2,6 +2,7 @@
 
 <div align="center">
 
+**Talk to your database using plain English.**  
 An agentic, self-healing AI platform that translates natural language into validated SQL queries with real-time execution, schema exploration, and audit history.
 
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
