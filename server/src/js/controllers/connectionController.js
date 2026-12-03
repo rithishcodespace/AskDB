@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const { pool } = require("../configs/database");
 const { pythonWorker } = require("../services/pythonWorker.service");
 const createError = require("http-errors");
+const { encryptCredential, decryptCredential } = require("../utils/crypto");
 
 // Parses connection URI strings (postgresql, mysql, sqlite)
 
@@ -258,6 +259,8 @@ const createConnection = async (req, res, next) => {
       RETURNING id, user_id, name, type, host, port, database_name, username, password, ssl, pooling, created_at, updated_at;
     `;
 
+    const encryptedPassword = encryptCredential(password || "");
+
     const result = await pool.query(insertQuery, [
       userId,
       name,
@@ -266,7 +269,7 @@ const createConnection = async (req, res, next) => {
       port,
       database_name || "database",
       username || "",
-      password || "",
+      encryptedPassword,
       ssl,
       pooling,
     ]);
@@ -348,14 +351,14 @@ const connectConnection = async (req, res, next) => {
       });
     }
 
-    // Build configuration for SQLAlchemy Engine initialization
+    // Build configuration for SQLAlchemy Engine initialization (decrypting exclusively on backend)
     const config = {
       type: row.type,
       host: row.host,
       port: row.port,
       database_name: row.database_name,
       username: row.username,
-      password: row.password,
+      password: decryptCredential(row.password),
       ssl: row.ssl,
       pooling: row.pooling,
       filePath: row.host,
@@ -449,7 +452,7 @@ const reindexConnection = async (req, res, next) => {
         port: row.port,
         database_name: row.database_name,
         username: row.username,
-        password: row.password,
+        password: decryptCredential(row.password),
         ssl: row.ssl,
         pooling: row.pooling,
         filePath: row.host,

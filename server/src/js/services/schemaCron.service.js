@@ -1,5 +1,6 @@
 const { pool } = require("../configs/database");
 const { pythonWorker } = require("./pythonWorker.service");
+const { decryptCredential } = require("../utils/crypto");
 
 let cronTimer = null;
 let cronInterval = null;
@@ -86,7 +87,7 @@ async function runDailySchemaExtraction() {
             port: conn.port,
             database_name: conn.database_name,
             username: conn.username,
-            password: conn.password,
+            password: decryptCredential(conn.password),
             ssl: conn.ssl,
             pooling: conn.pooling,
             filePath: conn.host,

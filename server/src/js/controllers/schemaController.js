@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
 const { pool } = require("../configs/database");
 const { pythonWorker } = require("../services/pythonWorker.service");
+const { decryptCredential } = require("../utils/crypto");
 
 const JWT_SECRET =
   process.env.JWT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
@@ -159,7 +160,7 @@ const fetchSchema = async (req, res, next) => {
             port: connRecord.port,
             database_name: connRecord.database_name,
             username: connRecord.username,
-            password: connRecord.password,
+            password: decryptCredential(connRecord.password),
             ssl: connRecord.ssl,
             pooling: connRecord.pooling,
             filePath: connRecord.host,
