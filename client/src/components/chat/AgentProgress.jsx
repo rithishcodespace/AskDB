@@ -1,83 +1,106 @@
-import { CheckCircle2, Circle, Loader2, AlertCircle, Sparkles } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { ChevronDown, ChevronRight, Check, Loader2, AlertCircle } from 'lucide-react';
 import { createInitialAgentStages } from './agentProgressUtils';
 
 export default function AgentProgress({ stages = [], activeMessage = null }) {
+  const [expanded, setExpanded] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+
   const list = stages.length > 0 ? stages : createInitialAgentStages();
 
+  const failedStage = list.find((s) => s.status === 'failed');
+  const activeStage =
+    failedStage ||
+    list.find((s) => s.status === 'started') ||
+    [...list].reverse().find((s) => s.status === 'completed') ||
+    list[0];
+
+  const isFailed = activeStage?.status === 'failed';
+  const visibleSteps = list.filter((s) => s.status !== 'pending');
+
+  useEffect(() => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setElapsedMs(Date.now() - start);
+    }, 200);
+    return () => clearInterval(timer);
+  }, []);
+
+  const elapsedSec = (elapsedMs / 1000).toFixed(1);
+
   return (
-    <div className="rounded-2xl border border-purple-100/90 bg-white p-4 shadow-2xs space-y-3 transition-all animate-in fade-in duration-200 max-w-lg">
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-purple-100 text-purple-700">
-            <Sparkles size={13} className="animate-spin" style={{ animationDuration: '3s' }} />
-          </span>
-          <span className="text-[13px] font-bold text-slate-900">AI Agent Processing</span>
-        </div>
-        <span className="text-[11px] font-medium text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full">
-          Live Stream
+    <div className="py-1 animate-in fade-in duration-200 select-none">
+      {/* DeepSeek / Gemini / ChatGPT-style single collapsible thinking line */}
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="group inline-flex items-center gap-2 text-[13.5px] text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+      >
+        {isFailed ? (
+          <AlertCircle size={15} className="shrink-0 text-rose-500" />
+        ) : (
+          <Loader2 size={15} className="shrink-0 animate-spin text-purple-600" />
+        )}
+
+        <span
+          className={`font-medium ${
+            isFailed
+              ? 'text-rose-600'
+              : 'bg-gradient-to-r from-slate-800 via-purple-700 to-slate-800 bg-[length:200%_100%] bg-clip-text text-transparent animate-shimmer'
+          }`}
+        >
+          {activeStage?.node || 'Thinking'}
         </span>
-      </div>
 
-      <div className="space-y-1.5">
-        {list.map((stage) => {
-          const isCompleted = stage.status === 'completed';
-          const isStarted = stage.status === 'started';
-          const isFailed = stage.status === 'failed';
+        <span className="text-[12px] text-slate-400 tabular-nums">
+          {elapsedSec}s
+        </span>
 
-          return (
-            <div
-              key={stage.node}
-              className={`flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-[12.5px] transition-colors border ${
-                isStarted
-                  ? 'bg-purple-50/80 border-purple-200/80 text-purple-950'
-                  : isFailed
-                    ? 'bg-rose-50/80 border-rose-200/80 text-rose-900'
-                    : isCompleted
-                      ? 'bg-slate-50/50 border-transparent text-slate-700'
-                      : 'bg-transparent border-transparent text-slate-400'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                {isCompleted ? (
-                  <CheckCircle2 size={15} className="shrink-0 text-emerald-600" />
-                ) : isStarted ? (
-                  <Loader2 size={15} className="shrink-0 animate-spin text-purple-600" />
-                ) : isFailed ? (
-                  <AlertCircle size={15} className="shrink-0 text-rose-500" />
+        {expanded ? (
+          <ChevronDown size={14} className="text-slate-400 group-hover:text-slate-600" />
+        ) : (
+          <ChevronRight size={14} className="text-slate-400 group-hover:text-slate-600" />
+        )}
+      </button>
+
+      {/* Optional subtle left-bordered reasoning trace (no box/card/table) */}
+      {expanded && (
+        <div className="mt-2 ml-1.5 pl-3 border-l-2 border-slate-200/80 space-y-1.5 text-[12.5px]">
+          {visibleSteps.map((stage) => {
+            const done = stage.status === 'completed';
+            const started = stage.status === 'started';
+            const failed = stage.status === 'failed';
+            return (
+              <div key={stage.node} className="flex items-start gap-2 leading-snug">
+                {done ? (
+                  <Check size={13} className="mt-0.5 shrink-0 text-emerald-600" />
+                ) : failed ? (
+                  <AlertCircle size={13} className="mt-0.5 shrink-0 text-rose-500" />
                 ) : (
-                  <Circle size={14} className="shrink-0 text-slate-300" />
+                  <Loader2 size={13} className="mt-0.5 shrink-0 animate-spin text-purple-600" />
                 )}
-                <span className={`truncate ${isStarted ? 'font-semibold' : 'font-medium'}`}>
-                  {stage.node}
-                </span>
+                <div className="min-w-0">
+                  <span
+                    className={
+                      started
+                        ? 'font-medium text-slate-800'
+                        : failed
+                          ? 'font-medium text-rose-600'
+                          : 'text-slate-500'
+                    }
+                  >
+                    {stage.node}
+                  </span>
+                  {(started || failed) && (activeMessage || stage.message) && (
+                    <span className="text-slate-400 ml-1.5">
+                      — {stage.message || activeMessage}
+                    </span>
+                  )}
+                </div>
               </div>
-
-              <span
-                className={`shrink-0 text-[11px] font-semibold ${
-                  isCompleted
-                    ? 'text-emerald-600'
-                    : isStarted
-                      ? 'text-purple-700'
-                      : isFailed
-                        ? 'text-rose-600'
-                        : 'text-slate-400'
-                }`}
-              >
-                {isCompleted
-                  ? 'Completed'
-                  : isStarted
-                    ? 'In Progress'
-                    : isFailed
-                      ? 'Failed'
-                      : 'Pending'}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-
-      {activeMessage && (
-        <p className="text-[11.5px] text-slate-500 px-1 truncate">{activeMessage}</p>
+            );
+          })}
+        </div>
       )}
     </div>
   );
