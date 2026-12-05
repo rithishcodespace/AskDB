@@ -8,6 +8,10 @@
       name="description"
       content="AskDB converts natural language questions into validated SQL, executes read-only queries on PostgreSQL, MySQL, SQLite, and Supabase, and renders interactive charts."
     />
+    <meta
+      name="keywords"
+      content="AI SQL generator, natural language to SQL, text to SQL, talk to your database, PostgreSQL AI assistant, MySQL AI query tool, SQLite natural language query, read-only SQL validator, AskDB"
+    />
     <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#4f46e5" />
     <link rel="canonical" href="https://askdb.app/" />
@@ -15,6 +19,7 @@
 
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="AskDB" />
     <meta property="og:title" content="AskDB — Talk to Your Database in Plain English" />
     <meta
@@ -65,6 +70,35 @@
               "Dynamic Apache ECharts data visualizations",
               "Real-time voice-to-SQL query input",
               "PostgreSQL, MySQL, SQLite, and Supabase support"
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "How does AskDB convert natural language into SQL?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "AskDB inspects your database schema context, identifies relevant tables and foreign-key relationships, generates SQL, and validates queries in read-only mode before returning results and charts."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Which databases does AskDB support?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "AskDB supports PostgreSQL, MySQL, SQLite, and Supabase."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is AskDB safe for production databases?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. AskDB validates generated queries with an AST check to enforce read-only SELECT execution."
+                }
+              }
             ]
           }
         ]

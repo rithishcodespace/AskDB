@@ -401,6 +401,9 @@ export default function WorkspacePage({ user, onLogout }) {
   const [createStage, setCreateStage] = useState('idle'); // 'idle' | 'connecting' | 'verifying'
   const [connectStatus, setConnectStatus] = useState('idle'); // 'idle' | 'connecting' | 'verifying'
   const [connectError, setConnectError] = useState('');
+  const [isDisconnecting, setIsDisconnecting] = useState(false);
+  const [isDeletingConnection, setIsDeletingConnection] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const connectingInFlightRef = useRef(false);
   const [createManual, setCreateManual] = useState({
     engine: 'postgresql',
@@ -721,8 +724,9 @@ export default function WorkspacePage({ user, onLogout }) {
   };
 
   const handleDeleteConnection = async (conn) => {
-    if (!conn) return;
+    if (!conn || isDeletingConnection) return;
     const targetId = conn.dbId || String(conn.id).replace(/^conn-/, '');
+    setIsDeletingConnection(true);
     try {
       const headers = {};
       if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
@@ -746,6 +750,8 @@ export default function WorkspacePage({ user, onLogout }) {
       }
     } catch (err) {
       console.error('Failed to delete connection via API:', err);
+    } finally {
+      setIsDeletingConnection(false);
     }
   };
 
@@ -1221,18 +1227,24 @@ export default function WorkspacePage({ user, onLogout }) {
   };
 
   const handleDisconnect = () => {
-    setConnectedDb(null);
-    setDbDropdownOpen(false);
-    setNotifications(prev => [
-      {
-        id: Date.now(),
-        title: 'Database Disconnected',
-        desc: 'Database session closed successfully.',
-        time: 'Just now',
-        unread: false
-      },
-      ...prev
-    ]);
+    if (isDisconnecting) return;
+    setIsDisconnecting(true);
+    setTimeout(() => {
+      setConnectedDb(null);
+      setDbDropdownOpen(false);
+      setSelectedConnection(null);
+      setIsDisconnecting(false);
+      setNotifications(prev => [
+        {
+          id: Date.now(),
+          title: 'Database Disconnected',
+          desc: 'Database session closed successfully.',
+          time: 'Just now',
+          unread: false
+        },
+        ...prev
+      ]);
+    }, 350);
   };
 
   const executeQuestion = async (text) => {
@@ -1582,14 +1594,22 @@ export default function WorkspacePage({ user, onLogout }) {
               {/* Logout Button */}
               <div className="pt-1 border-t border-slate-100">
                 <button
-                  onClick={() => {
+                  disabled={isLoggingOut}
+                  onClick={async () => {
+                    if (isLoggingOut) return;
+                    setIsLoggingOut(true);
+                    if (onLogout) await onLogout();
                     setUserMenuOpen(false);
-                    if (onLogout) onLogout();
+                    setIsLoggingOut(false);
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-semibold text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-semibold text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  <LogOut size={15} className="stroke-[2.2]" />
-                  <span>Log out</span>
+                  {isLoggingOut ? (
+                    <Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <LogOut size={15} className="stroke-[2.2]" />
+                  )}
+                  <span>{isLoggingOut ? 'Signing out...' : 'Log out'}</span>
                 </button>
               </div>
             </div>
@@ -1719,10 +1739,12 @@ export default function WorkspacePage({ user, onLogout }) {
                         Manage Connections
                       </button>
                       <button
+                        disabled={isDisconnecting}
                         onClick={handleDisconnect}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                        className="w-full flex items-center gap-2 text-left px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       >
-                        Disconnect Database
+                        {isDisconnecting && <Loader2 size={12} className="animate-spin shrink-0" />}
+                        <span>{isDisconnecting ? 'Disconnecting...' : 'Disconnect Database'}</span>
                       </button>
                     </div>
                   </div>
@@ -2365,10 +2387,12 @@ export default function WorkspacePage({ user, onLogout }) {
                     <div className="flex items-center justify-between gap-2.5 pt-3 border-t border-slate-100">
                       <button
                         type="button"
+                        disabled={isDeletingConnection || connectStatus !== 'idle'}
                         onClick={() => handleDeleteConnection(selectedConnection)}
-                        className="rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 px-3.5 py-2 text-[13px] font-semibold transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 px-3.5 py-2 text-[13px] font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       >
-                        Delete Connection
+                        {isDeletingConnection && <Loader2 size={13} className="animate-spin" />}
+                        <span>{isDeletingConnection ? 'Deleting...' : 'Delete Connection'}</span>
                       </button>
 
                       {connectError && (
@@ -2401,13 +2425,12 @@ export default function WorkspacePage({ user, onLogout }) {
                         ) ? (
                           <button
                             type="button"
-                            onClick={() => {
-                              handleDisconnect();
-                              setSelectedConnection(null);
-                            }}
-                            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-[13px] font-semibold text-rose-600 hover:bg-rose-100 transition-all cursor-pointer"
+                            disabled={isDisconnecting}
+                            onClick={handleDisconnect}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-[13px] font-semibold text-rose-600 hover:bg-rose-100 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                           >
-                            Disconnect
+                            {isDisconnecting && <Loader2 size={13} className="animate-spin" />}
+                            <span>{isDisconnecting ? 'Disconnecting...' : 'Disconnect'}</span>
                           </button>
                         ) : (
                           <button

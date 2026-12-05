@@ -7,6 +7,8 @@ export const ROUTE_META = {
     title: 'AskDB — Talk to Your Database in Plain English',
     description:
       'AskDB converts natural language questions into validated SQL, executes read-only queries on PostgreSQL, MySQL, SQLite, and Supabase, and renders interactive charts.',
+    keywords:
+      'AI SQL generator, natural language to SQL, text to SQL, talk to your database, PostgreSQL AI assistant, MySQL AI query tool, SQLite natural language query, AskDB',
     robots: 'index, follow',
     canonical: `${SITE_URL}/`,
   },
@@ -49,6 +51,9 @@ export function useDocumentMeta(routeKey) {
     document.title = meta.title;
 
     upsertMeta('meta[name="description"]', 'name', 'description', meta.description);
+    if (meta.keywords) {
+      upsertMeta('meta[name="keywords"]', 'name', 'keywords', meta.keywords);
+    }
     upsertMeta('meta[name="robots"]', 'name', 'robots', meta.robots);
 
     let canonical = document.head.querySelector('link[rel="canonical"]');
