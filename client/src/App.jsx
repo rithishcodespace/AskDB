@@ -280,7 +280,7 @@ export default function App() {
 
       {/* Navigation Bar */}
       <header className="relative z-20 w-full px-5 sm:px-8 py-5 sm:py-6 shrink-0">
-        <div className="mx-auto flex max-w-[1260px] items-center justify-between">
+        <div className="mx-auto flex w-full max-w-[92%] xl:max-w-[88%] 2xl:max-w-[1600px] items-center justify-between">
           <div className="flex items-center gap-2.5 cursor-pointer select-none no-underline" onClick={navigateToHome}>
             <AskDBIcon size={29} />
             <span className="text-[20px] sm:text-[21px] font-extrabold tracking-[-0.03em] text-slate-900">AskDB</span>
@@ -531,16 +531,16 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Hero Container - Vertically Centered */}
-      <main className="relative z-10 w-full max-w-[1280px] mx-auto px-6 sm:px-8 py-4 flex-1 flex flex-col justify-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-[0.92fr_1.38fr] items-center gap-8 lg:gap-8">
-          {/* Left Column: Heading, Subtitle & Primary CTA */}
-          <div className="text-left max-lg:text-center max-lg:flex max-lg:flex-col max-lg:items-center lg:pt-2 animate-hero-fade-up">
+      {/* Main Hero Container - Vertically Centered, ~88-90% Desktop Width */}
+      <main className="relative z-10 w-full max-w-[92%] xl:max-w-[88%] 2xl:max-w-[1600px] mx-auto px-2 sm:px-4 py-4 flex-1 flex flex-col justify-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-center gap-8 lg:gap-10">
+          {/* Left Column (40%): Heading, Subtitle & Primary CTA */}
+          <div className="text-left max-lg:text-center max-lg:flex max-lg:flex-col max-lg:items-center lg:pb-12 xl:pb-14 animate-hero-fade-up">
             <h1 className="text-[52px] font-extrabold leading-[1.12] tracking-[-0.035em] text-slate-900 mb-[22px] max-md:text-[38px]">
               Talk to Your Database<br />
               in Plain English
             </h1>
-            <p className="text-[17.5px] font-normal leading-[1.6] text-slate-500 max-w-[470px] mb-[34px] max-lg:max-w-[580px] max-md:text-[16px]">
+            <p className="text-[17.5px] font-normal leading-[1.6] text-slate-500 max-w-[520px] mb-[34px] max-lg:max-w-[580px] max-md:text-[16px]">
               An AI agent that converts natural language questions into validated SQL, executes them on your database, and returns clear, actionable insights.
             </p>
             <div className="flex items-center gap-4">

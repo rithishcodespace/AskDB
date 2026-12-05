@@ -399,8 +399,8 @@ export default function HeroPreview() {
   const displayedSql = step >= 3 ? SAMPLE_SQL.slice(0, typedLength) : '';
 
   return (
-    <div className="relative flex justify-center lg:justify-start items-center w-full animate-hero-preview">
-      <div className="relative w-full max-w-[785px] pl-3 max-lg:pl-0">
+    <div className="relative flex justify-center lg:justify-end items-center w-full animate-hero-preview">
+      <div className="relative w-full pl-3 max-lg:pl-0">
         {/* Main App Card - Fixed dimensions (~17% larger) prevent any layout shift across steps */}
         <div className="grid grid-cols-[182px_1fr] h-[528px] w-full rounded-[22px] border border-slate-100 bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.08),0_0_0_1px_rgba(15,23,42,0.03)] max-md:grid-cols-1 max-md:h-[440px] overflow-hidden">
           {/* Mockup Sidebar (matching original screenshot) */}
