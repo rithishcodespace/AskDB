@@ -158,6 +158,8 @@ def execute_readonly_query(
             "truncated": False,
         }
 
+    timed_out = threading.Event()
+
     try:
         with engine.connect() as conn:
             # 2. Database-level read-only permission enforcement where supported
@@ -221,8 +223,6 @@ def execute_readonly_query(
                 )
 
             # Enforce execution timeout for all dialects (crucial for SQLite which lacks statement_timeout)
-            timed_out = threading.Event()
-
             def _on_timeout() -> None:
                 timed_out.set()
                 _cancel_active_db_query()
@@ -319,7 +319,7 @@ def execute_readonly_query(
                 "execution_time_ms": duration_ms,
                 "truncated": False,
             }
-        if "timed_out" in locals() and timed_out.is_set():
+        if timed_out.is_set():
             return {
                 "success": False,
                 "timed_out": True,
