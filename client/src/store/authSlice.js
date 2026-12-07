@@ -19,11 +19,11 @@ const authSlice = createSlice({
       if (action.payload) {
         try {
           localStorage.setItem('askdb_user', JSON.stringify(action.payload));
-        } catch {}
+        } catch { /* ignore storage errors */ }
       } else {
         try {
           localStorage.removeItem('askdb_user');
-        } catch {}
+        } catch { /* ignore storage errors */ }
       }
     },
     setAuthToken: (state, action) => {
@@ -31,11 +31,11 @@ const authSlice = createSlice({
       if (action.payload) {
         try {
           localStorage.setItem('askdb_token', action.payload);
-        } catch {}
+        } catch { /* ignore storage errors */ }
       } else {
         try {
           localStorage.removeItem('askdb_token');
-        } catch {}
+        } catch { /* ignore storage errors */ }
       }
     },
     clearUser: (state) => {
@@ -46,7 +46,7 @@ const authSlice = createSlice({
       try {
         localStorage.removeItem('askdb_user');
         localStorage.removeItem('askdb_token');
-      } catch {}
+      } catch { /* ignore storage errors */ }
     },
     setAuthLoading: (state, action) => {
       state.loading = action.payload;

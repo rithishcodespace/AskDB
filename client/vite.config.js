@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import fs from 'node:fs'
 import path from 'node:path'
+import process from 'node:process'
 
 function seoSiteUrlPlugin(siteUrl) {
   const cleanUrl = (siteUrl || 'https://askdb.app').replace(/\/+$/, '')
@@ -12,7 +13,7 @@ function seoSiteUrlPlugin(siteUrl) {
       return html.replaceAll('https://askdb.app', cleanUrl)
     },
     closeBundle() {
-      const distDir = path.resolve(__dirname, 'dist')
+      const distDir = path.resolve(import.meta.dirname, 'dist')
       for (const file of ['robots.txt', 'sitemap.xml']) {
         const target = path.join(distDir, file)
         if (fs.existsSync(target)) {

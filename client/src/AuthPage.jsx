@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useDispatch } from 'react-redux';
 import { setUser, setAuthToken } from './store/authSlice';
 import { 
@@ -15,7 +15,6 @@ import {
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
 
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '724191775115-ucph7ka0m8tgnnrm1r2r5gbob92qv5su.apps.googleusercontent.com';
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 // Brand Logo - Stylized C-ring with center dot matching landing page
@@ -77,23 +76,22 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
   const [showPassword, setShowPassword] = useState(false);
   const [loadingGoogle, setLoadingGoogle] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [authError, setAuthError] = useState(null);
+  const [authError, setAuthError] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    const hash = window.location.hash;
+    if (hash.includes('error=')) {
+      const params = new URLSearchParams(hash.substring(hash.indexOf('?')));
+      const err = params.get('error');
+      return err ? decodeURIComponent(err) : null;
+    }
+    return null;
+  });
 
   const [formData, setFormData] = useState({
     name: '',
     email: '',
     password: ''
   });
-
-  // Check URL query parameters for errors returned from Google redirect
-  useEffect(() => {
-    const hash = window.location.hash;
-    if (hash.includes('error=')) {
-      const params = new URLSearchParams(hash.substring(hash.indexOf('?')));
-      const err = params.get('error');
-      if (err) setAuthError(decodeURIComponent(err));
-    }
-  }, []);
 
   // Listen for postMessage from Google OAuth popup window
   useEffect(() => {
@@ -154,7 +152,7 @@ export default function AuthPage({ initialMode = 'signup', onBackToHome, onAuthS
             if (onAuthSuccess) onAuthSuccess(userObj);
           }
         }
-      } catch (e) {
+      } catch {
         // Cross-origin restriction while on Google page
       }
     }, 600);

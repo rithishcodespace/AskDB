@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { setUser, setAuthToken, clearUser } from './store/authSlice';
 import { purgePersistedState } from './store';
@@ -89,16 +89,23 @@ export default function App() {
         : 'landing';
   useDocumentMeta(routeMetaKey);
 
-  // Keep currentPage in 'workspace' whenever Redux rehydrates a logged-in user
+  const handleAuthSuccess = useCallback((userData) => {
+    if (userData) {
+      dispatch(setUser(userData));
+    }
+    setCurrentPage('workspace');
+    window.location.hash = '#workspace';
+  }, [dispatch]);
+
+  // Keep hash synced when Redux rehydrates a logged-in user
   useEffect(() => {
-    if (user && currentPage !== 'workspace') {
-      setCurrentPage('workspace');
+    if (user) {
       const currentHash = window.location.hash;
       if (!currentHash.startsWith('#workspace')) {
         window.location.hash = '#workspace';
       }
     }
-  }, [user, currentPage]);
+  }, [user]);
 
   useEffect(() => {
     // Check if redirected with google_user or error in URL search/hash
@@ -114,7 +121,7 @@ export default function App() {
         }
         if (googleUserStr) {
           const parsedUser = JSON.parse(decodeURIComponent(googleUserStr));
-          handleAuthSuccess(parsedUser);
+          Promise.resolve().then(() => handleAuthSuccess(parsedUser));
           window.history.replaceState(null, '', window.location.pathname + '#workspace');
           return;
         }
@@ -130,7 +137,7 @@ export default function App() {
         if (!token) {
           try {
             token = localStorage.getItem('askdb_token');
-          } catch {}
+          } catch { /* ignore storage errors */ }
         }
 
         const headers = {};
@@ -201,7 +208,7 @@ export default function App() {
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [dispatch]);
+  }, [dispatch, handleAuthSuccess]);
 
   const navigateToAuth = (mode) => {
     setAuthMode(mode);
@@ -214,21 +221,13 @@ export default function App() {
     window.location.hash = '#workspace';
   };
 
-  const handleAuthSuccess = (userData) => {
-    if (userData) {
-      dispatch(setUser(userData));
-    }
-    setCurrentPage('workspace');
-    window.location.hash = '#workspace';
-  };
-
   const handleLogout = async () => {
     try {
       let token = reduxToken || null;
       if (!token) {
         try {
           token = localStorage.getItem('askdb_token');
-        } catch {}
+        } catch { /* ignore storage errors */ }
       }
       await fetch(`${API_URL}/api/auth/logout`, {
         method: 'POST',
@@ -250,7 +249,9 @@ export default function App() {
     window.history.pushState(null, '', window.location.pathname);
   };
 
-  if (currentPage === 'workspace') {
+  const effectivePage = user ? 'workspace' : currentPage;
+
+  if (effectivePage === 'workspace') {
     return (
       <Suspense fallback={<div className="flex h-screen w-screen items-center justify-center bg-white text-sm font-medium text-slate-500">Loading workspace...</div>}>
         <WorkspacePage user={user} onLogout={handleLogout} />
@@ -258,7 +259,7 @@ export default function App() {
     );
   }
 
-  if (currentPage === 'auth') {
+  if (effectivePage === 'auth') {
     return (
       <Suspense fallback={<div className="flex min-h-screen w-full items-center justify-center bg-white text-sm font-medium text-slate-500">Loading...</div>}>
         <AuthPage 
@@ -279,8 +280,8 @@ export default function App() {
       />
 
       {/* Navigation Bar */}
-      <header className="relative z-20 w-full px-5 sm:px-8 py-5 sm:py-6 shrink-0">
-        <div className="mx-auto flex w-full max-w-[92%] xl:max-w-[88%] 2xl:max-w-[1600px] items-center justify-between">
+      <header className="relative z-20 w-full py-5 sm:py-6 shrink-0">
+        <div className="mx-auto flex w-full max-w-[1440px] px-5 sm:px-8 lg:px-12 xl:px-16 items-center justify-between">
           <div className="flex items-center gap-2.5 cursor-pointer select-none no-underline" onClick={navigateToHome}>
             <AskDBIcon size={29} />
             <span className="text-[20px] sm:text-[21px] font-extrabold tracking-[-0.03em] text-slate-900">AskDB</span>
@@ -531,16 +532,16 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Hero Container - Vertically Centered, ~88-90% Desktop Width */}
-      <main className="relative z-10 w-full max-w-[92%] xl:max-w-[88%] 2xl:max-w-[1600px] mx-auto px-2 sm:px-4 py-4 flex-1 flex flex-col justify-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-[2fr_3fr] items-center gap-8 lg:gap-10">
-          {/* Left Column (40%): Heading, Subtitle & Primary CTA */}
-          <div className="text-left max-lg:text-center max-lg:flex max-lg:flex-col max-lg:items-center lg:pb-12 xl:pb-14 animate-hero-fade-up">
-            <h1 className="text-[52px] font-extrabold leading-[1.12] tracking-[-0.035em] text-slate-900 mb-[22px] max-md:text-[38px]">
+      {/* Main Hero Container - Vertically Centered, Aligned Across All Breakpoints */}
+      <main className="relative z-10 w-full max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 py-6 lg:py-4 flex-1 flex flex-col justify-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-[1fr_1.35fr] xl:grid-cols-[2fr_3fr] items-center gap-10 lg:gap-10 xl:gap-14">
+          {/* Left Column: Heading, Subtitle & Primary CTA */}
+          <div className="text-left max-lg:text-center max-lg:flex max-lg:flex-col max-lg:items-center lg:pb-8 xl:pb-10 animate-hero-fade-up">
+            <h1 className="text-[36px] sm:text-[44px] lg:text-[44px] xl:text-[52px] font-extrabold leading-[1.12] tracking-[-0.035em] text-slate-900 mb-5">
               Talk to Your Database<br />
               in Plain English
             </h1>
-            <p className="text-[17.5px] font-normal leading-[1.6] text-slate-500 max-w-[520px] mb-[34px] max-lg:max-w-[580px] max-md:text-[16px]">
+            <p className="text-[16px] sm:text-[17px] xl:text-[17.5px] font-normal leading-[1.6] text-slate-500 max-w-[500px] mb-8 max-lg:max-w-[580px]">
               An AI agent that converts natural language questions into validated SQL, executes them on your database, and returns clear, actionable insights.
             </p>
             <div className="flex items-center gap-4">

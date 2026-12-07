@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { clearUser } from './store/authSlice';
 import { setConnectedConnection, clearConnectedConnection } from './store/connectionSlice';
 import { setSchema, clearSchema, setSchemaLoading, setSchemaError, setLastCronDate } from './store/schemaSlice';
-import { transformMcpTables, transformMcpRelationships } from './SchemaVisualizer';
+import { transformMcpTables, transformMcpRelationships } from './utils/schemaUtils';
 import {
   Menu,
   MessageSquare,
@@ -20,30 +19,21 @@ import {
   CheckCheck,
   Search,
   Table2,
-  Key,
-  RefreshCw,
-  ExternalLink,
-  Sparkles,
   Send,
   X,
-  SlidersHorizontal,
-  ShieldCheck,
-  User,
   CheckCircle2,
   AlertCircle,
   Eye,
   EyeOff,
-  Info,
-  Code2,
   FileText,
   Loader2,
   Mic,
-  Square
+  Square,
+  Database
 } from 'lucide-react';
 import postgresLogo from './assets/postgres-exact-tight.png';
 import mysqlLogo from './assets/mysql-exact-tight.png';
 import SchemaVisualizer from './SchemaVisualizer';
-import QueryChart from './components/visualization/QueryChart';
 import ResponseRenderer from './components/chat/ResponseRenderer';
 import AgentProgress from './components/chat/AgentProgress';
 import {
@@ -148,14 +138,14 @@ export default function WorkspacePage({ user, onLogout }) {
       if (savedTab && ['chat', 'connections', 'schema', 'history'].includes(savedTab)) {
         return savedTab;
       }
-    } catch {}
+    } catch { /* ignore storage errors */ }
     return 'chat';
   });
 
   useEffect(() => {
     try {
       localStorage.setItem('askdb_active_tab', activeTab);
-    } catch {}
+    } catch { /* ignore storage errors */ }
   }, [activeTab]);
 
   // Check for prefers-reduced-motion accessibility preference
@@ -405,10 +395,36 @@ export default function WorkspacePage({ user, onLogout }) {
   const [isDeletingConnection, setIsDeletingConnection] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const connectingInFlightRef = useRef(false);
+  const isLoopbackOrMetadataHost = (rawHost) => {
+    const normalized = String(rawHost || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '');
+    if (!normalized) return false;
+    if (
+      normalized === 'localhost' ||
+      normalized === 'localhost.localdomain' ||
+      normalized.endsWith('.localhost') ||
+      normalized === '0.0.0.0' ||
+      normalized === '::1' ||
+      normalized === '::ffff:127.0.0.1' ||
+      normalized === '169.254.169.254' ||
+      normalized === 'metadata.google.internal'
+    ) {
+      return true;
+    }
+    if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+    if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+    return false;
+  };
+
+  const RESTRICTED_HOST_ERROR =
+    'Connections to localhost or loopback IPs (localhost, 127.0.0.1, ::1, 0.0.0.0) are not allowed. Use a reachable cloud database host (Supabase, Neon, RDS) or a tunnel.';
+
   const [createManual, setCreateManual] = useState({
     engine: 'postgresql',
     name: '',
-    host: 'localhost',
+    host: '',
     port: '5432',
     database: '',
     filePath: '/var/data/analytics.sqlite',
@@ -447,17 +463,17 @@ export default function WorkspacePage({ user, onLogout }) {
   };
 
   useEffect(() => {
-    fetchConnections();
+    Promise.resolve().then(() => fetchConnections());
   }, [activeTab, activeUser?.id]);
 
   // Extract individual parameters from connection string
   const parseConnectionString = (rawUri) => {
     const uri = String(rawUri || '').trim();
-    let type = 'PostgreSQL';
+    let type;
     let host = 'localhost';
-    let port = '5432';
+    let port;
     let database = 'database';
-    let username = 'postgres';
+    let username;
     let password = '';
     let ssl = true;
 
@@ -491,8 +507,8 @@ export default function WorkspacePage({ user, onLogout }) {
       if (url.searchParams.has('sslmode')) {
         ssl = url.searchParams.get('sslmode') !== 'disable';
       }
-    } catch (err) {
-      const match = uri.match(/^(?:(?:postgres(?:ql)?|mysql):\/\/)?(?:([^:@]+)(?::([^@]+))?@)?([^:\/\?]+)(?::(\d+))?(?:\/([^?]+))?/i);
+    } catch {
+      const match = uri.match(/^(?:(?:postgres(?:ql)?|mysql):\/\/)?(?:([^:@]+)(?::([^@]+))?@)?([^:/?]+)(?::(\d+))?(?:\/([^?]+))?/i);
       if (match) {
         if (match[1]) username = decodeURIComponent(match[1]);
         if (match[2]) password = decodeURIComponent(match[2]);
@@ -523,7 +539,6 @@ export default function WorkspacePage({ user, onLogout }) {
     };
     setSelectedConnection(details);
     setShowPassword(false);
-    setDetailsPooling(conn.connectionPooling ?? true);
   };
 
   // Strict Validation: Reject any db other than PostgreSQL, MySQL, SQLite
@@ -591,6 +606,13 @@ export default function WorkspacePage({ user, onLogout }) {
 
   const handleConnectConnection = async (conn, { throwOnError = false } = {}) => {
     if (!conn || connectingInFlightRef.current) return false;
+    if (conn.type !== 'SQLite' && isLoopbackOrMetadataHost(conn.host)) {
+      setConnectError(RESTRICTED_HOST_ERROR);
+      if (throwOnError) {
+        throw new Error(RESTRICTED_HOST_ERROR);
+      }
+      return false;
+    }
     connectingInFlightRef.current = true;
     setConnectStatus('connecting');
     setConnectError('');
@@ -642,7 +664,7 @@ export default function WorkspacePage({ user, onLogout }) {
         clearTimeout(connectTimeout);
         connectingInFlightRef.current = false;
         setConnectStatus('idle');
-        throw new Error(msg);
+        throw new Error(msg, { cause: err });
       }
       return false;
     } finally {
@@ -706,7 +728,7 @@ export default function WorkspacePage({ user, onLogout }) {
           clearTimeout(schemaTimeout);
           dispatch(setSchemaLoading(false));
         });
-    } catch (_) {
+    } catch {
       dispatch(setSchemaLoading(false));
     }
 
@@ -762,8 +784,8 @@ export default function WorkspacePage({ user, onLogout }) {
     setCreateLoading(true);
     setCreateStage('connecting');
 
-    let payload = {};
-    let finalConn = null;
+    let payload;
+    let finalConn;
 
     if (createMode === 'string') {
       const check = validateEngine(createUri);
@@ -774,6 +796,12 @@ export default function WorkspacePage({ user, onLogout }) {
       }
 
       const parsed = parseConnectionString(createUri);
+      if (parsed.type !== 'SQLite' && isLoopbackOrMetadataHost(parsed.host)) {
+        setCreateError(RESTRICTED_HOST_ERROR);
+        setCreateLoading(false);
+        setCreateStage('idle');
+        return;
+      }
       const chosenName = connectionName.trim() || parsed.database || `${parsed.type} Connection`;
 
       payload = {
@@ -846,10 +874,24 @@ export default function WorkspacePage({ user, onLogout }) {
           password: ''
         };
       } else {
+        const manualHost = (createManual.host || '').trim();
+        if (!manualHost) {
+          setCreateError('Host / Endpoint is required.');
+          setCreateLoading(false);
+          setCreateStage('idle');
+          return;
+        }
+        if (isLoopbackOrMetadataHost(manualHost)) {
+          setCreateError(RESTRICTED_HOST_ERROR);
+          setCreateLoading(false);
+          setCreateStage('idle');
+          return;
+        }
+
         payload = {
           name: chosenName,
           type: check.type,
-          host: createManual.host || 'localhost',
+          host: manualHost,
           port: parseInt(createManual.port || (check.type === 'PostgreSQL' ? '5432' : '3306'), 10),
           database_name: createManual.database.trim(),
           username: createManual.username || (check.type === 'PostgreSQL' ? 'postgres' : 'root'),
@@ -995,32 +1037,6 @@ export default function WorkspacePage({ user, onLogout }) {
     }
   }, [chatHistory]);
 
-  // View mode per message ID: 'result' (default) or 'sql' (replaces current result with SQL query)
-  const [chatViewModeMap, setChatViewModeMap] = useState(() => {
-    if (window.location.hash.includes('view=sql') || window.location.hash.includes('sql=expanded')) {
-      return { 'demo-query-1': 'sql' };
-    }
-    return {};
-  });
-
-  const getViewMode = (id) => chatViewModeMap[id] || 'result';
-  const toggleViewMode = (id) => {
-    setChatViewModeMap(prev => ({
-      ...prev,
-      [id]: prev[id] === 'sql' ? 'result' : 'sql'
-    }));
-  };
-
-  // Pagination state per message ID (defaults to page 1)
-  const [chatPageMap, setChatPageMap] = useState({});
-  const getPage = (id) => chatPageMap[id] || 1;
-  const setPage = (id, page) => {
-    setChatPageMap(prev => ({
-      ...prev,
-      [id]: page
-    }));
-  };
-
   // Query History State with dynamic API fetching
   const [historyList, setHistoryList] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -1109,7 +1125,7 @@ export default function WorkspacePage({ user, onLogout }) {
 
   useEffect(() => {
     if (activeTab === 'history') {
-      fetchHistory();
+      Promise.resolve().then(() => fetchHistory());
     }
   }, [activeTab, activeUser?.id]);
 
@@ -1166,64 +1182,10 @@ export default function WorkspacePage({ user, onLogout }) {
     { id: 'history', label: 'Query History', icon: History, hasBadge: false },
   ];
 
-  const getTabTitle = (id) => {
-    switch (id) {
-      case 'chat': return 'Chat';
-      case 'connections': return 'Connections';
-      case 'schema': return 'Schema Explorer';
-      case 'history': return 'Query History';
-      default: return 'Chat';
-    }
-  };
-
   const handleCopy = (id, text) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
-  };
-
-  const handleConnectDemo = (dbType = 'postgresql') => {
-    setConnecting(true);
-    setTimeout(() => {
-      if (dbType === 'postgresql') {
-        setConnectedDb({
-          name: 'company_db',
-          type: 'PostgreSQL',
-          host: 'db.askdb.internal:5432',
-          tables: 14,
-          rows: '42,850'
-        });
-      } else if (dbType === 'mysql') {
-        setConnectedDb({
-          name: 'ecommerce_store',
-          type: 'MySQL',
-          host: 'mysql.askdb.internal:3306',
-          tables: 18,
-          rows: '124,100'
-        });
-      } else {
-        setConnectedDb({
-          name: 'analytics_local',
-          type: 'SQLite',
-          host: 'local-file.sqlite',
-          tables: 8,
-          rows: '18,500'
-        });
-      }
-      setConnecting(false);
-      setNotifications(prev => [
-        {
-          id: Date.now(),
-          title: `Connected to ${dbType === 'postgresql' ? 'company_db (PostgreSQL)' : 'database'}`,
-          desc: '14 tables discovered and schema mapped.',
-          time: 'Just now',
-          unread: true
-        },
-        ...prev
-      ]);
-      // Return to chat so user can query
-      setActiveTab('chat');
-    }, 600);
   };
 
   const handleDisconnect = () => {
@@ -1247,12 +1209,15 @@ export default function WorkspacePage({ user, onLogout }) {
     }, 350);
   };
 
+  const querySeqRef = useRef(0);
+
   const executeQuestion = async (text) => {
     if (!text || !text.trim() || isGenerating) return;
     const cleanText = text.trim();
     setIsGenerating(true);
 
-    const tempId = `query-${Date.now()}`;
+    querySeqRef.current += 1;
+    const tempId = `query-${querySeqRef.current}`;
     const pendingQuery = {
       id: tempId,
       question: cleanText,
@@ -2567,6 +2532,16 @@ export default function WorkspacePage({ user, onLogout }) {
                               placeholder="postgresql://user:password@host:5432/dbname?sslmode=require"
                               className="w-full rounded-xl border border-slate-200 bg-[#f8fafc] p-3 font-mono text-[12.5px] text-slate-800 focus:border-indigo-500 focus:bg-white focus:outline-none transition-colors"
                             />
+                            {/(?:@|\/\/)(?:localhost|127\.0\.0\.1|\[::1\]|::1)(?:[:/]|$)/i.test(createUri) && (
+                                <div className="mt-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11.5px] text-amber-800">
+                                  <AlertCircle size={14} className="mt-0.5 shrink-0 text-amber-600" />
+                                  <span>
+                                    {typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname)
+                                      ? <>Note: <code className="font-mono font-semibold">localhost</code> connects to the AskDB backend machine. For hosted/production use, connect a cloud DB (Supabase, Neon, RDS) or a tunnel (<span className="font-semibold">ngrok</span> / <span className="font-semibold">Cloudflare Tunnel</span>).</>
+                                      : <>Hosted AskDB cannot reach <code className="font-mono font-semibold">localhost</code> on your machine. Use a cloud DB (Supabase, Neon, RDS) or a tunnel like <span className="font-semibold">ngrok</span> or <span className="font-semibold">Cloudflare Tunnel</span>.</>}
+                                  </span>
+                                </div>
+                              )}
                           </div>
 
                           <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-[12px] text-slate-600 space-y-1">
@@ -2653,17 +2628,17 @@ export default function WorkspacePage({ user, onLogout }) {
                             /* IF POSTGRESQL OR MYSQL: Show Host, Port, Database, User, Password */
                             <>
                               <div className="grid grid-cols-2 gap-3">
-                                <div>
+                                <div className="col-span-2 sm:col-span-1">
                                   <label className="text-[12px] font-semibold text-slate-700 block mb-1">Host / Endpoint</label>
                                   <input
                                     type="text"
                                     value={createManual.host}
                                     onChange={(e) => setCreateManual({ ...createManual, host: e.target.value })}
-                                    placeholder="localhost or cloud url"
+                                    placeholder="e.g. db.example.com"
                                     className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
                                   />
                                 </div>
-                                <div>
+                                <div className="col-span-2 sm:col-span-1">
                                   <label className="text-[12px] font-semibold text-slate-700 block mb-1">Port</label>
                                   <input
                                     type="text"
@@ -2672,6 +2647,16 @@ export default function WorkspacePage({ user, onLogout }) {
                                     className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-[12.5px] focus:border-indigo-500 focus:outline-none"
                                   />
                                 </div>
+                                {isLoopbackOrMetadataHost(createManual.host) && (
+                                    <div className="col-span-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11.5px] text-amber-800">
+                                      <AlertCircle size={14} className="mt-0.5 shrink-0 text-amber-600" />
+                                      <span>
+                                        {typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname)
+                                          ? <>Note: <code className="font-mono font-semibold">localhost</code> connects to the AskDB backend machine. For hosted/production use, connect a cloud DB (Supabase, Neon, RDS) or a tunnel (<span className="font-semibold">ngrok</span> / <span className="font-semibold">Cloudflare Tunnel</span>).</>
+                                          : <>Hosted AskDB cannot reach <code className="font-mono font-semibold">localhost</code> on your machine. Use a cloud DB (Supabase, Neon, RDS) or a tunnel like <span className="font-semibold">ngrok</span> or <span className="font-semibold">Cloudflare Tunnel</span>.</>}
+                                      </span>
+                                    </div>
+                                  )}
                                 <div>
                                   <label className="text-[12px] font-semibold text-slate-700 block mb-1">Database Name</label>
                                   <input

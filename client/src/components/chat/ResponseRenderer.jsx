@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   Table2,
   Code2,
@@ -6,10 +6,8 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
-  Sparkles,
   AlertCircle,
-  BarChart3,
-  FileText
+  BarChart3
 } from 'lucide-react';
 import FormattedMessage from './FormattedMessage';
 import QueryChart from '../visualization/QueryChart';

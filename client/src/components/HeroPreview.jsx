@@ -400,9 +400,9 @@ export default function HeroPreview() {
 
   return (
     <div className="relative flex justify-center lg:justify-end items-center w-full animate-hero-preview">
-      <div className="relative w-full pl-3 max-lg:pl-0">
-        {/* Main App Card - Fixed dimensions (~17% larger) prevent any layout shift across steps */}
-        <div className="grid grid-cols-[182px_1fr] h-[528px] w-full rounded-[22px] border border-slate-100 bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.08),0_0_0_1px_rgba(15,23,42,0.03)] max-md:grid-cols-1 max-md:h-[440px] overflow-hidden">
+      <div className="relative w-full max-w-[680px] lg:max-w-none pl-0 lg:pl-3">
+        {/* Main App Card - Fixed dimensions per breakpoint prevent layout shift across steps */}
+        <div className="grid grid-cols-[172px_1fr] xl:grid-cols-[182px_1fr] h-[490px] xl:h-[528px] w-full rounded-[22px] border border-slate-100 bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.08),0_0_0_1px_rgba(15,23,42,0.03)] max-md:grid-cols-1 max-md:h-[410px] overflow-hidden">
           {/* Mockup Sidebar (matching original screenshot) */}
           <aside
             aria-label="Workspace preview navigation"
@@ -625,7 +625,7 @@ export default function HeroPreview() {
         </div>
 
         {/* Floating Overlapping Card 2: Database Compatibility Pills (Bottom Right Corner) */}
-        <div className="absolute -bottom-[16px] -right-[8px] z-10 flex items-center gap-3.5 rounded-xl border border-slate-100 bg-white px-3.5 py-1.5 shadow-[0_20px_40px_-10px_rgba(15,23,42,0.1),0_4px_12px_-2px_rgba(0,0,0,0.04)] transition-all hover:-translate-y-0.5 hover:shadow-[0_24px_45px_-10px_rgba(15,23,42,0.13),0_6px_16px_-2px_rgba(0,0,0,0.05)] max-md:relative max-md:bottom-auto max-md:right-auto max-md:w-full max-md:justify-around max-md:mt-3">
+        <div className="absolute -bottom-[16px] -right-[8px] z-10 flex flex-wrap items-center gap-x-3.5 gap-y-2 rounded-xl border border-slate-100 bg-white px-3.5 py-1.5 shadow-[0_20px_40px_-10px_rgba(15,23,42,0.1),0_4px_12px_-2px_rgba(0,0,0,0.04)] transition-all hover:-translate-y-0.5 hover:shadow-[0_24px_45px_-10px_rgba(15,23,42,0.13),0_6px_16px_-2px_rgba(0,0,0,0.05)] max-md:relative max-md:bottom-auto max-md:right-auto max-md:w-full max-md:justify-around max-md:mt-3">
           <div className="flex items-center gap-1.5">
             <PostgresIcon size={18} />
             <span className="text-[11.5px] font-semibold text-slate-800">PostgreSQL</span>

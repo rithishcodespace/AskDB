@@ -4,6 +4,42 @@ const { pythonWorker } = require("../services/pythonWorker.service");
 const createError = require("http-errors");
 const { encryptCredential, decryptCredential } = require("../utils/crypto");
 
+const BLOCKED_PRODUCTION_HOSTS = new Set([
+  "localhost",
+  "localhost.localdomain",
+  "127.0.0.1",
+  "0.0.0.0",
+  "::1",
+  "[::1]",
+  "169.254.169.254",
+  "metadata.google.internal",
+]);
+
+/**
+ * Rejects loopback, unspecified, and link-local/metadata hosts in all environments
+ * so requests to localhost or loopback IPs cannot proceed.
+ */
+const isRestrictedLoopbackHost = (rawHost) => {
+  const normalized = String(rawHost || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (!normalized) return false;
+  if (
+    BLOCKED_PRODUCTION_HOSTS.has(normalized) ||
+    normalized.endsWith(".localhost") ||
+    normalized === "::ffff:127.0.0.1"
+  ) {
+    return true;
+  }
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+  return false;
+};
+
+const RESTRICTED_HOST_MESSAGE =
+  "Connections to localhost or loopback IPs (localhost, 127.0.0.1, ::1, 0.0.0.0, 169.254.169.254) are not allowed. Use a reachable database host (e.g. Supabase, Neon, RDS) or a secure tunnel.";
+
 // Parses connection URI strings (postgresql, mysql, sqlite)
 
 const parseConnectionString = (uri) => {
@@ -204,6 +240,12 @@ const createConnection = async (req, res, next) => {
       }
     } else {
       if (!host) host = "localhost";
+      if (isRestrictedLoopbackHost(host)) {
+        return res.status(400).json({
+          success: false,
+          message: RESTRICTED_HOST_MESSAGE,
+        });
+      }
       if (!database_name) {
         return res.status(400).json({
           success: false,
@@ -351,6 +393,13 @@ const connectConnection = async (req, res, next) => {
       });
     }
 
+    if (row.type !== "SQLite" && isRestrictedLoopbackHost(row.host)) {
+      return res.status(400).json({
+        success: false,
+        message: RESTRICTED_HOST_MESSAGE,
+      });
+    }
+
     // Build configuration for SQLAlchemy Engine initialization (decrypting exclusively on backend)
     const config = {
       type: row.type,
@@ -440,6 +489,13 @@ const reindexConnection = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: "Access denied. Connection owned by another user.",
+      });
+    }
+
+    if (row.type !== "SQLite" && isRestrictedLoopbackHost(row.host)) {
+      return res.status(400).json({
+        success: false,
+        message: RESTRICTED_HOST_MESSAGE,
       });
     }
 
