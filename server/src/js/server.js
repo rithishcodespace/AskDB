@@ -17,6 +17,7 @@ const { startSessionCleanupWorker, stopSessionCleanupWorker } = require("./servi
 const { startSchemaCronWorker, stopSchemaCronWorker } = require("./services/schemaCron.service");
 const { requireAuth } = require("./middlewares/authMiddleware");
 const { getCircuitBreakerHealth } = require("./services/resilience/circuitBreaker.service");
+const { disconnectRedis } = require("./services/redisCache.service");
 const PORT = process.env.PORT || 3000;
 
 app.set("trust proxy", 1);
@@ -122,7 +123,7 @@ connectDb()
             voiceWss.clients.forEach((client) => client.terminate());
             voiceWss.close();
             server.close(() => {
-                pool.end().finally(() => process.exit(0));
+                Promise.allSettled([pool.end(), disconnectRedis()]).finally(() => process.exit(0));
             });
         };
 

@@ -2,6 +2,10 @@ const jwt = require("jsonwebtoken");
 const { pool } = require("../configs/database");
 const { pythonWorker } = require("../services/pythonWorker.service");
 const { validateVisualization } = require("../services/visualization");
+const {
+  getCachedQueryResult,
+  setCachedQueryResult,
+} = require("../services/redisCache.service");
 
 const JWT_SECRET =
   process.env.JWT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
@@ -216,7 +220,62 @@ const queryChat = async (req, res, next) => {
       return res.status(400).json(blockedPayload);
     }
 
-    // Input allowed -> Proceed with RAG schema retrieval and LangGraph ReAct Agent!
+    // Input allowed -> Check Redis NL-to-SQL cache (when connectionId is present and refresh not requested)
+    const bypassCache = Boolean(
+      req.body?.bypassCache === true ||
+      req.body?.fresh === true ||
+      req.query?.fresh === "true"
+    );
+
+    let schemaVersion = 1;
+    if (connectionId) {
+      try {
+        const verRes = await pool.query(
+          "SELECT schema_version FROM public.database_connections WHERE id = $1",
+          [parseInt(connectionId, 10)]
+        );
+        if (verRes.rows.length > 0 && verRes.rows[0].schema_version != null) {
+          schemaVersion = Number(verRes.rows[0].schema_version) || 1;
+        }
+      } catch (_) {}
+
+      if (!bypassCache) {
+        const cachedPayload = await getCachedQueryResult({
+          userId,
+          connectionId,
+          schemaVersion,
+          prompt,
+        });
+
+        if (cachedPayload) {
+          const cacheHitMs = Date.now() - startTime;
+          const hitResponse = {
+            ...cachedPayload,
+            cached: true,
+            executionTimeMs: cacheHitMs,
+            data: cachedPayload.data
+              ? { ...cachedPayload.data, cached: true, executionTimeMs: cacheHitMs }
+              : cachedPayload.data,
+          };
+
+          if (wantsSse) {
+            sendSseEvent("progress", {
+              node: "Cache",
+              status: "completed",
+              message: "Loaded cached SQL & result.",
+              timestamp: new Date().toISOString(),
+            });
+            sendSseEvent("result", hitResponse);
+            sendSseEvent("done", { success: true, cached: true });
+            return endSse();
+          }
+
+          return res.status(200).json(hitResponse);
+        }
+      }
+    }
+
+    // Cache miss -> Proceed with RAG schema retrieval and LangGraph ReAct Agent!
     const correlationId =
       req.headers["x-request-id"] ||
       req.headers["x-correlation-id"] ||
@@ -408,8 +467,23 @@ const queryChat = async (req, res, next) => {
       textResult: responseData.textResult,
       visualization: responseData.visualization,
       status: responseData.status,
+      cached: false,
       executionTimeMs,
     };
+
+    // Cache successful NL-to-SQL + result payloads in Redis (short TTL)
+    if (
+      connectionId &&
+      agentResult &&
+      agentResult.sql &&
+      agentResult.status !== "error" &&
+      agentResult.status !== "clarification_needed"
+    ) {
+      setCachedQueryResult(
+        { userId, connectionId, schemaVersion, prompt },
+        finalPayload
+      ).catch(() => {});
+    }
 
     if (wantsSse) {
       sendSseEvent("result", finalPayload);
