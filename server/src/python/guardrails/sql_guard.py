@@ -8,11 +8,17 @@ Provides comprehensive SQL AST analysis and safety validation using SQLGlot:
 - AST inspection: table extraction, column extraction, and LIMIT verification/enforcement
 """
 
+import os
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError, TokenError
+
+# Configurable query complexity limits
+MAX_SQL_JOINS = int(os.getenv("MAX_SQL_JOINS", "6"))
+MAX_SQL_SUBQUERIES = int(os.getenv("MAX_SQL_SUBQUERIES", "4"))
+MAX_SQL_AST_NODES = int(os.getenv("MAX_SQL_AST_NODES", "180"))
 
 # Mutation AST classes strictly prohibited in read-only analysis
 FORBIDDEN_MUTATION_NODES = (
@@ -239,6 +245,56 @@ class SQLGuard:
                 reason="file_write_prohibited",
                 message="File export operations (INTO OUTFILE/DUMPFILE) are prohibited.",
                 error="File export detected.",
+            )
+
+        # 6b. Query complexity checks (JOINs, CROSS JOIN, subqueries, AST size)
+        joins = list(stmt.find_all(exp.Join))
+        for join in joins:
+            join_kind = str(join.kind or "").upper()
+            if join_kind == "CROSS":
+                return SQLValidationResult(
+                    is_valid=True,
+                    allowed=False,
+                    statement_type=statement_type,
+                    dialect=target_dialect,
+                    reason="cross_join_prohibited",
+                    message="CROSS JOIN queries are prohibited to prevent expensive Cartesian products.",
+                    error="CROSS JOIN is not allowed.",
+                )
+
+        if len(joins) > MAX_SQL_JOINS:
+            return SQLValidationResult(
+                is_valid=True,
+                allowed=False,
+                statement_type=statement_type,
+                dialect=target_dialect,
+                reason="query_too_complex",
+                message=f"Query exceeds maximum allowed JOINs ({len(joins)} > {MAX_SQL_JOINS}).",
+                error=f"Too many JOINs: {len(joins)} (max {MAX_SQL_JOINS}).",
+            )
+
+        subqueries = list(stmt.find_all(exp.Subquery))
+        if len(subqueries) > MAX_SQL_SUBQUERIES:
+            return SQLValidationResult(
+                is_valid=True,
+                allowed=False,
+                statement_type=statement_type,
+                dialect=target_dialect,
+                reason="query_too_complex",
+                message=f"Query exceeds maximum allowed subqueries ({len(subqueries)} > {MAX_SQL_SUBQUERIES}).",
+                error=f"Too many subqueries: {len(subqueries)} (max {MAX_SQL_SUBQUERIES}).",
+            )
+
+        ast_node_count = sum(1 for _ in stmt.walk())
+        if ast_node_count > MAX_SQL_AST_NODES:
+            return SQLValidationResult(
+                is_valid=True,
+                allowed=False,
+                statement_type=statement_type,
+                dialect=target_dialect,
+                reason="query_too_complex",
+                message=f"Query AST complexity ({ast_node_count} nodes) exceeds maximum limit ({MAX_SQL_AST_NODES}).",
+                error=f"Query too complex: {ast_node_count} AST nodes (max {MAX_SQL_AST_NODES}).",
             )
 
         # 7. Extract metadata: tables, columns, and LIMIT

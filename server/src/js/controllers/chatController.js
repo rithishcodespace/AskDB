@@ -12,6 +12,12 @@ const JWT_SECRET =
 
 // Tracks active queries by correlationId so cancellation propagates immediately
 const activeQueries = new Map();
+// Tracks concurrent in-flight queries per user/session
+const activeQueriesByUser = new Map();
+const MAX_CONCURRENT_QUERIES_PER_USER = Math.max(
+  1,
+  parseInt(process.env.MAX_CONCURRENT_QUERIES_PER_USER || "2", 10) || 2
+);
 
 /**
  * Resolves user ID securely from auth middleware, tokens, or guest session headers.
@@ -77,6 +83,7 @@ const queryChat = async (req, res, next) => {
 
   let clientDisconnected = false;
   let sseInitialized = false;
+  let userConcurrencyKey = null;
   const correlationId =
     req.body?.correlationId ||
     req.body?.requestId ||
@@ -161,6 +168,42 @@ const queryChat = async (req, res, next) => {
     if (wantsSse) {
       initSse();
     }
+
+    // Enforce concurrent query limit per user
+    userConcurrencyKey = userId
+      ? `user:${userId}`
+      : `guest:${req.cookies?.guest_session_id || req.headers["x-guest-session-id"] || req.ip || "anon"}`;
+    let userActiveSet = activeQueriesByUser.get(userConcurrencyKey);
+    if (!userActiveSet) {
+      userActiveSet = new Set();
+      activeQueriesByUser.set(userConcurrencyKey, userActiveSet);
+    }
+    if (userActiveSet.size >= MAX_CONCURRENT_QUERIES_PER_USER) {
+      const executionTimeMs = Date.now() - startTime;
+      const limitMsg = `Too many concurrent queries in progress (max ${MAX_CONCURRENT_QUERIES_PER_USER}). Please wait for an active query to finish or cancel it.`;
+      const limitPayload = {
+        success: false,
+        status: "concurrency_limit_exceeded",
+        message: limitMsg,
+        answer: limitMsg,
+        textResult: limitMsg,
+        data: {
+          prompt: String(prompt || "").trim(),
+          query: String(prompt || "").trim(),
+          status: "concurrency_limit_exceeded",
+          message: limitMsg,
+          executionTimeMs,
+        },
+        executionTimeMs,
+      };
+      if (wantsSse) {
+        sendSseEvent("result", limitPayload);
+        sendSseEvent("done", { success: false });
+        return endSse();
+      }
+      return res.status(429).json(limitPayload);
+    }
+    userActiveSet.add(correlationId);
 
     // -------------------------------------------------------------------------
     // Guardrail Protection Layer:
@@ -547,6 +590,15 @@ const queryChat = async (req, res, next) => {
     next(error);
   } finally {
     activeQueries.delete(correlationId);
+    if (userConcurrencyKey) {
+      const userSet = activeQueriesByUser.get(userConcurrencyKey);
+      if (userSet) {
+        userSet.delete(correlationId);
+        if (userSet.size === 0) {
+          activeQueriesByUser.delete(userConcurrencyKey);
+        }
+      }
+    }
   }
 };
 

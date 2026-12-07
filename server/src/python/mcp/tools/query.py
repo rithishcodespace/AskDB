@@ -5,6 +5,8 @@ inspection (EXPLAIN), and strictly isolated read-only query execution with
 database-level read-only enforcement, row limits, and timeouts.
 """
 
+import json
+import os
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -16,6 +18,10 @@ from agent.cancellation import cancellation_registry
 from guardrails.sql_guard import SQLGuard, FORBIDDEN_MUTATION_NODES, DANGEROUS_FUNCTIONS
 from .connection import _resolve_engine
 from .schema import _json_safe
+
+MAX_QUERY_EXECUTION_SECONDS = float(os.getenv("MAX_QUERY_EXECUTION_SECONDS", "15.0"))
+MAX_QUERY_ROWS = int(os.getenv("MAX_QUERY_ROWS", "100"))
+MAX_QUERY_RESPONSE_BYTES = int(os.getenv("MAX_QUERY_RESPONSE_BYTES", str(512 * 1024)))
 
 
 def _check_readonly_ast(sql: str, dialect: Optional[str] = None) -> tuple[bool, str, Optional[str]]:
@@ -133,7 +139,8 @@ def execute_readonly_query(
             "truncated": False,
         }
 
-    safe_max_rows = max(1, min(max_rows, 1000))
+    safe_max_rows = max(1, min(int(max_rows or MAX_QUERY_ROWS), MAX_QUERY_ROWS, 1000))
+    safe_timeout_seconds = max(0.5, min(float(timeout_seconds or MAX_QUERY_EXECUTION_SECONDS), MAX_QUERY_EXECUTION_SECONDS, 60.0))
     engine = _resolve_engine(user_id, connection_id)
     dialect_name = engine.dialect.name
     clean_sql = sql.strip().rstrip(";")
@@ -159,59 +166,70 @@ def execute_readonly_query(
                 if dialect_name == "postgresql":
                     # Set transaction read-only and statement timeout
                     conn.execute(text("SET TRANSACTION READ ONLY"))
-                    ms_timeout = int(timeout_seconds * 1000)
+                    ms_timeout = int(safe_timeout_seconds * 1000)
                     conn.execute(text(f"SET LOCAL statement_timeout = {ms_timeout}"))
                     backend_pid = conn.execute(text("SELECT pg_backend_pid()")).scalar()
                 elif dialect_name == "mysql":
                     conn.execute(text("SET TRANSACTION READ ONLY"))
-                    ms_timeout = int(timeout_seconds * 1000)
+                    ms_timeout = int(safe_timeout_seconds * 1000)
                     conn.execute(text(f"SET max_execution_time = {ms_timeout}"))
                     backend_pid = conn.execute(text("SELECT CONNECTION_ID()")).scalar()
             except Exception:
                 pass  # Fall back to AST validation if session configuration fails
 
+            raw_conn = getattr(conn, "connection", None)
+            driver_conn = (
+                getattr(raw_conn, "driver_connection", None)
+                or getattr(raw_conn, "dbapi_connection", None)
+                or raw_conn
+            )
+
+            def _cancel_active_db_query() -> None:
+                # 1. Try native DBAPI cancel/interrupt (psycopg, psycopg2, sqlite3)
+                if dialect_name == "sqlite" and hasattr(driver_conn, "interrupt"):
+                    try:
+                        driver_conn.interrupt()
+                        return
+                    except Exception:
+                        pass
+                if dialect_name == "postgresql" and hasattr(driver_conn, "cancel"):
+                    try:
+                        driver_conn.cancel()
+                        return
+                    except Exception:
+                        pass
+                # 2. Fallback: issue server-side cancel via a fresh connection
+                if backend_pid is not None:
+                    try:
+                        with engine.connect() as cancel_conn:
+                            if dialect_name == "postgresql":
+                                cancel_conn.execute(
+                                    text("SELECT pg_cancel_backend(:pid)"),
+                                    {"pid": int(backend_pid)},
+                                )
+                            elif dialect_name == "mysql":
+                                cancel_conn.execute(
+                                    text(f"KILL QUERY {int(backend_pid)}")
+                                )
+                    except Exception:
+                        pass
+
             # Register DBAPI / backend query cancellation callback
             if correlation_id:
-                raw_conn = getattr(conn, "connection", None)
-                driver_conn = (
-                    getattr(raw_conn, "driver_connection", None)
-                    or getattr(raw_conn, "dbapi_connection", None)
-                    or raw_conn
-                )
-
-                def _cancel_active_db_query() -> None:
-                    # 1. Try native DBAPI cancel/interrupt (psycopg, psycopg2, sqlite3)
-                    if dialect_name == "sqlite" and hasattr(driver_conn, "interrupt"):
-                        try:
-                            driver_conn.interrupt()
-                            return
-                        except Exception:
-                            pass
-                    if dialect_name == "postgresql" and hasattr(driver_conn, "cancel"):
-                        try:
-                            driver_conn.cancel()
-                            return
-                        except Exception:
-                            pass
-                    # 2. Fallback: issue server-side cancel via a fresh connection
-                    if backend_pid is not None:
-                        try:
-                            with engine.connect() as cancel_conn:
-                                if dialect_name == "postgresql":
-                                    cancel_conn.execute(
-                                        text("SELECT pg_cancel_backend(:pid)"),
-                                        {"pid": int(backend_pid)},
-                                    )
-                                elif dialect_name == "mysql":
-                                    cancel_conn.execute(
-                                        text(f"KILL QUERY {int(backend_pid)}")
-                                    )
-                        except Exception:
-                            pass
-
                 cancellation_registry.set_db_canceller(
                     correlation_id, _cancel_active_db_query
                 )
+
+            # Enforce execution timeout for all dialects (crucial for SQLite which lacks statement_timeout)
+            timed_out = threading.Event()
+
+            def _on_timeout() -> None:
+                timed_out.set()
+                _cancel_active_db_query()
+
+            timeout_timer = threading.Timer(safe_timeout_seconds, _on_timeout)
+            timeout_timer.daemon = True
+            timeout_timer.start()
 
             try:
                 # 3. Execute query safely
@@ -221,8 +239,22 @@ def execute_readonly_query(
                 # Fetch up to safe_max_rows + 1 to detect result truncation
                 fetched_rows = result.fetchmany(safe_max_rows + 1)
             finally:
+                timeout_timer.cancel()
                 if correlation_id:
                     cancellation_registry.clear_db_canceller(correlation_id)
+
+            if timed_out.is_set():
+                duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                return {
+                    "success": False,
+                    "timed_out": True,
+                    "error": f"Query exceeded maximum execution time of {safe_timeout_seconds}s.",
+                    "columns": [],
+                    "rows": [],
+                    "row_count": 0,
+                    "execution_time_ms": duration_ms,
+                    "truncated": False,
+                }
 
             if cancel_event is not None and cancel_event.is_set():
                 duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
@@ -237,12 +269,28 @@ def execute_readonly_query(
                     "truncated": False,
                 }
 
-            is_truncated = len(fetched_rows) > safe_max_rows
+            is_row_truncated = len(fetched_rows) > safe_max_rows
             final_rows = fetched_rows[:safe_max_rows]
 
             serialized_rows = []
+            response_bytes = len(json.dumps(columns, separators=(",", ":")).encode("utf-8"))
+            is_size_truncated = False
+
             for row in final_rows:
-                serialized_rows.append([_json_safe(val) for val in row])
+                safe_row = [_json_safe(val) for val in row]
+                row_bytes = len(json.dumps(safe_row, separators=(",", ":")).encode("utf-8"))
+                if serialized_rows and (response_bytes + row_bytes) > MAX_QUERY_RESPONSE_BYTES:
+                    is_size_truncated = True
+                    break
+                response_bytes += row_bytes
+                serialized_rows.append(safe_row)
+
+            is_truncated = is_row_truncated or is_size_truncated
+            truncation_reason = (
+                "response_size_limit"
+                if is_size_truncated
+                else ("max_rows_limit" if is_row_truncated else None)
+            )
 
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
@@ -253,7 +301,10 @@ def execute_readonly_query(
             "row_count": len(serialized_rows),
             "execution_time_ms": duration_ms,
             "truncated": is_truncated,
+            "truncation_reason": truncation_reason,
+            "response_bytes": response_bytes,
             "max_rows": safe_max_rows,
+            "max_response_bytes": MAX_QUERY_RESPONSE_BYTES,
         }
     except Exception as exc:
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
@@ -262,6 +313,17 @@ def execute_readonly_query(
                 "success": False,
                 "cancelled": True,
                 "error": "Query cancelled by user.",
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "execution_time_ms": duration_ms,
+                "truncated": False,
+            }
+        if "timed_out" in locals() and timed_out.is_set():
+            return {
+                "success": False,
+                "timed_out": True,
+                "error": f"Query exceeded maximum execution time of {safe_timeout_seconds}s.",
                 "columns": [],
                 "rows": [],
                 "row_count": 0,
