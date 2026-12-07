@@ -1210,6 +1210,32 @@ export default function WorkspacePage({ user, onLogout }) {
   };
 
   const querySeqRef = useRef(0);
+  const queryAbortRef = useRef(null);
+  const activeQueryRequestIdRef = useRef(null);
+  const [isCancellingQuery, setIsCancellingQuery] = useState(false);
+
+  const handleCancelQuery = async () => {
+    const requestId = activeQueryRequestIdRef.current;
+    setIsCancellingQuery(true);
+    try {
+      if (queryAbortRef.current) {
+        queryAbortRef.current.abort();
+      }
+      if (requestId) {
+        const headers = { 'Content-Type': 'application/json' };
+        if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
+        await fetch(`${API_URL}/api/chat/cancel`, {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          keepalive: true,
+          body: JSON.stringify({ requestId }),
+        }).catch(() => {});
+      }
+    } finally {
+      setIsCancellingQuery(false);
+    }
+  };
 
   const executeQuestion = async (text) => {
     if (!text || !text.trim() || isGenerating) return;
@@ -1218,6 +1244,13 @@ export default function WorkspacePage({ user, onLogout }) {
 
     querySeqRef.current += 1;
     const tempId = `query-${querySeqRef.current}`;
+    const requestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `req_${querySeqRef.current}_${crypto.randomUUID()}`
+        : `req_${querySeqRef.current}`;
+    const controller = new AbortController();
+    queryAbortRef.current = controller;
+    activeQueryRequestIdRef.current = requestId;
     const pendingQuery = {
       id: tempId,
       question: cleanText,
@@ -1295,15 +1328,19 @@ export default function WorkspacePage({ user, onLogout }) {
       const headers = {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
+        'x-request-id': requestId,
       };
       if (activeUser?.id) headers['x-user-id'] = String(activeUser.id);
       const res = await fetch(`${API_URL}/api/chat/query`, {
         method: 'POST',
         headers,
         credentials: 'include',
+        signal: controller.signal,
         body: JSON.stringify({
           prompt: cleanText,
           connectionId: connectedDb?.id || connectedDb?.dbId || null,
+          requestId,
+          correlationId: requestId,
           stream: true,
         })
       });
@@ -1385,9 +1422,20 @@ export default function WorkspacePage({ user, onLogout }) {
         const errorJson = await res.json().catch(() => ({}));
         applyFinalPayload(errorJson, false);
       }
-    } catch {
-      textResult = 'Network or connection error. Please try again.';
+    } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) {
+        textResult = 'Query cancelled by user.';
+        latency = 'Cancelled';
+      } else {
+        textResult = 'Network or connection error. Please try again.';
+      }
     } finally {
+      if (queryAbortRef.current === controller) {
+        queryAbortRef.current = null;
+      }
+      if (activeQueryRequestIdRef.current === requestId) {
+        activeQueryRequestIdRef.current = null;
+      }
       setIsGenerating(false);
     }
 
@@ -1988,18 +2036,28 @@ export default function WorkspacePage({ user, onLogout }) {
                         <Mic size={16} />
                       </button>
                     )}
-                    <button
-                      type="submit"
-                      disabled={isGenerating || voiceQuery.isListening || !inputQuestion.trim()}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                      title={isGenerating ? 'Generating response...' : 'Send question'}
-                    >
-                      {isGenerating ? (
-                        <Loader2 size={15} className="animate-spin text-white" />
-                      ) : (
+                    {isGenerating ? (
+                      <button
+                        type="button"
+                        disabled={isCancellingQuery}
+                        onClick={handleCancelQuery}
+                        className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3 text-[12.5px] font-semibold text-white shadow-sm hover:bg-rose-700 active:scale-95 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                        title="Cancel running query"
+                        aria-label="Cancel running query"
+                      >
+                        <Square size={12} className="fill-white" />
+                        <span>{isCancellingQuery ? 'Stopping...' : 'Stop'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={voiceQuery.isListening || !inputQuestion.trim()}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        title="Send question"
+                      >
                         <Send size={15} />
-                      )}
-                    </button>
+                      </button>
+                    )}
                   </form>
                 </div>
               </div>

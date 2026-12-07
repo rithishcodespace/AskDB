@@ -5,12 +5,14 @@ inspection (EXPLAIN), and strictly isolated read-only query execution with
 database-level read-only enforcement, row limits, and timeouts.
 """
 
+import threading
 import time
 from typing import Any, Dict, List, Optional
 from sqlalchemy import text
 import sqlglot
 from sqlglot import exp
 
+from agent.cancellation import cancellation_registry
 from guardrails.sql_guard import SQLGuard, FORBIDDEN_MUTATION_NODES, DANGEROUS_FUNCTIONS
 from .connection import _resolve_engine
 from .schema import _json_safe
@@ -101,6 +103,8 @@ def execute_readonly_query(
     sql: str,
     max_rows: int = 100,
     timeout_seconds: float = 10.0,
+    cancel_event: Optional[threading.Event] = None,
+    correlation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Safely execute a verified SELECT query with timeouts and row limits.
 
@@ -135,28 +139,104 @@ def execute_readonly_query(
     clean_sql = sql.strip().rstrip(";")
     start_time = time.perf_counter()
 
+    if cancel_event is not None and cancel_event.is_set():
+        return {
+            "success": False,
+            "cancelled": True,
+            "error": "Query cancelled by user.",
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "execution_time_ms": 0,
+            "truncated": False,
+        }
+
     try:
         with engine.connect() as conn:
             # 2. Database-level read-only permission enforcement where supported
+            backend_pid: Optional[int] = None
             try:
                 if dialect_name == "postgresql":
                     # Set transaction read-only and statement timeout
                     conn.execute(text("SET TRANSACTION READ ONLY"))
                     ms_timeout = int(timeout_seconds * 1000)
                     conn.execute(text(f"SET LOCAL statement_timeout = {ms_timeout}"))
+                    backend_pid = conn.execute(text("SELECT pg_backend_pid()")).scalar()
                 elif dialect_name == "mysql":
                     conn.execute(text("SET TRANSACTION READ ONLY"))
                     ms_timeout = int(timeout_seconds * 1000)
                     conn.execute(text(f"SET max_execution_time = {ms_timeout}"))
+                    backend_pid = conn.execute(text("SELECT CONNECTION_ID()")).scalar()
             except Exception:
                 pass  # Fall back to AST validation if session configuration fails
 
-            # 3. Execute query safely
-            result = conn.execute(text(clean_sql))
-            columns = list(result.keys())
+            # Register DBAPI / backend query cancellation callback
+            if correlation_id:
+                raw_conn = getattr(conn, "connection", None)
+                driver_conn = (
+                    getattr(raw_conn, "driver_connection", None)
+                    or getattr(raw_conn, "dbapi_connection", None)
+                    or raw_conn
+                )
 
-            # Fetch up to safe_max_rows + 1 to detect result truncation
-            fetched_rows = result.fetchmany(safe_max_rows + 1)
+                def _cancel_active_db_query() -> None:
+                    # 1. Try native DBAPI cancel/interrupt (psycopg, psycopg2, sqlite3)
+                    if dialect_name == "sqlite" and hasattr(driver_conn, "interrupt"):
+                        try:
+                            driver_conn.interrupt()
+                            return
+                        except Exception:
+                            pass
+                    if dialect_name == "postgresql" and hasattr(driver_conn, "cancel"):
+                        try:
+                            driver_conn.cancel()
+                            return
+                        except Exception:
+                            pass
+                    # 2. Fallback: issue server-side cancel via a fresh connection
+                    if backend_pid is not None:
+                        try:
+                            with engine.connect() as cancel_conn:
+                                if dialect_name == "postgresql":
+                                    cancel_conn.execute(
+                                        text("SELECT pg_cancel_backend(:pid)"),
+                                        {"pid": int(backend_pid)},
+                                    )
+                                elif dialect_name == "mysql":
+                                    cancel_conn.execute(
+                                        text(f"KILL QUERY {int(backend_pid)}")
+                                    )
+                        except Exception:
+                            pass
+
+                cancellation_registry.set_db_canceller(
+                    correlation_id, _cancel_active_db_query
+                )
+
+            try:
+                # 3. Execute query safely
+                result = conn.execute(text(clean_sql))
+                columns = list(result.keys())
+
+                # Fetch up to safe_max_rows + 1 to detect result truncation
+                fetched_rows = result.fetchmany(safe_max_rows + 1)
+            finally:
+                if correlation_id:
+                    cancellation_registry.clear_db_canceller(correlation_id)
+
+            if cancel_event is not None and cancel_event.is_set():
+                duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                return {
+                    "success": False,
+                    "cancelled": True,
+                    "error": "Query cancelled by user.",
+                    "columns": [],
+                    "rows": [],
+                    "row_count": 0,
+                    "execution_time_ms": duration_ms,
+                    "truncated": False,
+                }
+
             is_truncated = len(fetched_rows) > safe_max_rows
             final_rows = fetched_rows[:safe_max_rows]
 
@@ -177,6 +257,17 @@ def execute_readonly_query(
         }
     except Exception as exc:
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        if cancel_event is not None and cancel_event.is_set():
+            return {
+                "success": False,
+                "cancelled": True,
+                "error": "Query cancelled by user.",
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "execution_time_ms": duration_ms,
+                "truncated": False,
+            }
         return {
             "success": False,
             "error": f"Database execution error: {exc}",

@@ -417,6 +417,7 @@ def handle_request(raw_line: str) -> None:
             prompt = payload.get("prompt") or payload.get("query") or payload.get("question") or ""
             user_id = payload.get("user_id") or payload.get("userId") or "default_user"
             connection_id = payload.get("connection_id") or payload.get("connectionId") or payload.get("database_id")
+            correlation_id = payload.get("correlation_id") or req_id
             max_retries = int(payload.get("max_retries", 3))
             max_react_steps = int(payload.get("max_react_steps", 3))
             stream_progress = bool(payload.get("stream", False))
@@ -436,11 +437,30 @@ def handle_request(raw_line: str) -> None:
                 max_retries=max_retries,
                 max_react_steps=max_react_steps,
                 on_progress=_progress_callback if stream_progress else None,
+                correlation_id=str(correlation_id) if correlation_id else None,
             )
             send_response({
                 "id": req_id,
                 "success": result.get("success", True),
                 "data": result,
+            })
+            return
+
+        # 17. CANCEL IN-FLIGHT QUERY (Agent + SQLAlchemy + Database)
+        if action in ("cancel_query", "cancel"):
+            target_correlation_id = (
+                payload.get("correlation_id")
+                or payload.get("request_id")
+                or payload.get("target_id")
+            )
+            from agent.cancellation import cancellation_registry
+            cancelled = cancellation_registry.cancel(
+                str(target_correlation_id) if target_correlation_id else None
+            )
+            send_response({
+                "id": req_id,
+                "success": True,
+                "data": {"cancelled": cancelled, "correlation_id": target_correlation_id},
             })
             return
 

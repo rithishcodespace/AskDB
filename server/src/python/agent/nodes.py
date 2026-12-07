@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import SecretStr
 
 from dotenv import load_dotenv
+from .cancellation import cancellation_registry
 
 # Ensure environment variables are loaded
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), ".env"))
@@ -477,6 +478,8 @@ def execute_readonly_sql(state: AgentState) -> Dict[str, Any]:
     sql = str(state.get("sql_query") or "").strip()
     user_id = str(state.get("user_id", "default_user"))
     connection_id = state.get("connection_id")
+    correlation_id = state.get("correlation_id")
+    cancel_event = cancellation_registry.get_event(correlation_id)
 
     if not connection_id:
         return {
@@ -491,6 +494,8 @@ def execute_readonly_sql(state: AgentState) -> Dict[str, Any]:
         sql=sql,
         max_rows=100,
         timeout_seconds=15.0,
+        cancel_event=cancel_event,
+        correlation_id=correlation_id,
     )
 
     if res.get("success"):

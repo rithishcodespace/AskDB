@@ -15,6 +15,7 @@ class AgentState(TypedDict, total=False):
     # 1. User & Session Context
     user_id: str
     connection_id: Optional[str]
+    correlation_id: Optional[str]
     dialect: str
     question: str
 

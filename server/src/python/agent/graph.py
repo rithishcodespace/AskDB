@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, Optional, cast
 
 from langgraph.graph import END, START, StateGraph
 
+from .cancellation import cancellation_registry
 from .nodes import (
     analyze_question,
     analyze_query_results,
@@ -261,24 +262,15 @@ def run_agent(
     max_retries: int = 3,
     max_react_steps: int = 3,
     on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
+    correlation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Execute the AskDB LangGraph ReAct agent workflow on a user question.
-
-    Args:
-        question: User's natural language question.
-        user_id: Authenticated user ID.
-        connection_id: Optional database connection ID.
-        max_retries: Maximum self-correction retry budget.
-        max_react_steps: Maximum MCP tool calls in ReAct loop.
-        on_progress: Optional callback invoked with structured stage progress events.
-
-    Returns:
-        Structured dictionary containing answer, sql, rows, columns, visualization, and metadata.
-    """
+    """Execute the AskDB LangGraph ReAct agent workflow on a user question."""
+    cancel_event = cancellation_registry.register(correlation_id)
     initial_state: AgentState = {
         "question": question,
         "user_id": str(user_id),
         "connection_id": str(connection_id) if connection_id is not None else None,
+        "correlation_id": str(correlation_id) if correlation_id is not None else None,
         "dialect": "postgresql",
         "react_step_count": 0,
         "max_react_steps": max_react_steps,
@@ -287,9 +279,25 @@ def run_agent(
         "messages": [],
     }
 
+    def _cancelled_response() -> Dict[str, Any]:
+        return {
+            "success": False,
+            "cancelled": True,
+            "status": "cancelled",
+            "answer": "Query cancelled by user.",
+            "textResult": "Query cancelled by user.",
+            "sql": None,
+            "columns": [],
+            "rows": [],
+            "visualization": None,
+            "error": "Query cancelled by user.",
+        }
+
     try:
         if on_progress is None:
             final_state = askdb_graph_app.invoke(initial_state)
+            if cancel_event.is_set():
+                return _cancelled_response()
             return final_state.get("final_response") or {}
 
         active_stage: Optional[str] = "Retrieving Schema"
@@ -308,6 +316,9 @@ def run_agent(
         _emit("Retrieving Schema", "started")
 
         for update in askdb_graph_app.stream(initial_state, stream_mode="updates"):
+            if cancel_event.is_set():
+                _emit(active_stage or "Executing SQL", "failed", "Query cancelled by user.")
+                return _cancelled_response()
             if not isinstance(update, dict):
                 continue
 
@@ -358,11 +369,23 @@ def run_agent(
                     _emit("Building Chart", "completed")
                     completed_stages.add("Building Chart")
 
+        if cancel_event.is_set():
+            return _cancelled_response()
+
         if active_stage and active_stage not in completed_stages and active_stage in _STAGE_SEQUENCE:
             _emit(active_stage, "completed")
 
         return final_response
     except Exception as exc:
+        if cancel_event.is_set():
+            if on_progress is not None:
+                on_progress({
+                    "node": "Executing SQL",
+                    "status": "failed",
+                    "message": "Query cancelled by user.",
+                    "timestamp": _iso_now(),
+                })
+            return _cancelled_response()
         logger.error(f"Error during LangGraph agent execution: {exc}")
         if on_progress is not None:
             on_progress({
@@ -382,4 +405,6 @@ def run_agent(
             "visualization": None,
             "error": str(exc),
         }
+    finally:
+        cancellation_registry.unregister(correlation_id)
 

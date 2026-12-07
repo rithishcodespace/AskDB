@@ -10,6 +10,9 @@ const {
 const JWT_SECRET =
   process.env.JWT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
 
+// Tracks active queries by correlationId so cancellation propagates immediately
+const activeQueries = new Map();
+
 /**
  * Resolves user ID securely from auth middleware, tokens, or guest session headers.
  */
@@ -74,6 +77,14 @@ const queryChat = async (req, res, next) => {
 
   let clientDisconnected = false;
   let sseInitialized = false;
+  const correlationId =
+    req.body?.correlationId ||
+    req.body?.requestId ||
+    req.headers["x-request-id"] ||
+    req.headers["x-correlation-id"] ||
+    `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const queryState = { cancelled: false };
+  activeQueries.set(correlationId, queryState);
 
   const initSse = () => {
     if (sseInitialized || !wantsSse) return;
@@ -102,6 +113,10 @@ const queryChat = async (req, res, next) => {
     res.on("close", () => {
       if (!res.writableEnded) {
         clientDisconnected = true;
+        if (!queryState.cancelled) {
+          queryState.cancelled = true;
+          pythonWorker.cancelQuery(correlationId).catch(() => {});
+        }
       }
     });
   }
@@ -276,11 +291,6 @@ const queryChat = async (req, res, next) => {
     }
 
     // Cache miss -> Proceed with RAG schema retrieval and LangGraph ReAct Agent!
-    const correlationId =
-      req.headers["x-request-id"] ||
-      req.headers["x-correlation-id"] ||
-      `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-
     let ragResult = null;
     let agentResult = null;
     let llmUnavailableError = null;
@@ -313,6 +323,40 @@ const queryChat = async (req, res, next) => {
           });
         }
       }
+    }
+
+    // If query was cancelled by the user or client disconnected, return clean cancelled response
+    if (queryState.cancelled || agentResult?.cancelled) {
+      const executionTimeMs = Date.now() - startTime;
+      const cancelledPayload = {
+        success: false,
+        cancelled: true,
+        status: "cancelled",
+        message: "Query cancelled by user.",
+        answer: "Query cancelled by user.",
+        textResult: "Query cancelled by user.",
+        sql: null,
+        columns: [],
+        rows: [],
+        data: {
+          prompt: String(prompt || "").trim(),
+          query: String(prompt || "").trim(),
+          connectionId: connectionId ? `conn-${connectionId}` : null,
+          cancelled: true,
+          status: "cancelled",
+          answer: "Query cancelled by user.",
+          textResult: "Query cancelled by user.",
+          sql: null,
+          executionTimeMs,
+        },
+        executionTimeMs,
+      };
+      if (wantsSse) {
+        sendSseEvent("result", cancelledPayload);
+        sendSseEvent("done", { success: false, cancelled: true });
+        return endSse();
+      }
+      return res.status(499).json(cancelledPayload);
     }
 
     // If LLM circuit is open, stop generation attempts and return a clear unavailability message without fabricating SQL
@@ -501,10 +545,45 @@ const queryChat = async (req, res, next) => {
       return endSse();
     }
     next(error);
+  } finally {
+    activeQueries.delete(correlationId);
   }
+};
+
+/**
+ * POST /api/chat/cancel (and POST /api/query/cancel)
+ * Cancels an in-flight query across Express -> Python Agent -> SQLAlchemy -> Database.
+ */
+const cancelChatQuery = async (req, res) => {
+  const targetId =
+    req.body?.requestId ||
+    req.body?.correlationId ||
+    req.query?.requestId ||
+    req.query?.correlationId;
+
+  if (!targetId) {
+    return res.status(400).json({
+      success: false,
+      message: "requestId or correlationId is required to cancel a query.",
+    });
+  }
+
+  const key = String(targetId);
+  const queryState = activeQueries.get(key);
+  if (queryState) {
+    queryState.cancelled = true;
+  }
+
+  const result = await pythonWorker.cancelQuery(key);
+  return res.status(200).json({
+    success: true,
+    cancelled: Boolean(queryState || result?.cancelled),
+    requestId: key,
+  });
 };
 
 module.exports = {
   queryChat,
+  cancelChatQuery,
   resolveUserId,
 };

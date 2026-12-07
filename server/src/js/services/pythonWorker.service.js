@@ -203,7 +203,14 @@ class PythonWorkerService {
         }
       }, timeoutMs);
 
-      this.pendingRequests.set(id, { resolve, reject, timer, onProgress });
+      this.pendingRequests.set(id, {
+        resolve,
+        reject,
+        timer,
+        onProgress,
+        correlationId: payload?.correlation_id ? String(payload.correlation_id) : null,
+        action,
+      });
 
       try {
         const message = JSON.stringify({ id, action, payload }) + "\n";
@@ -486,6 +493,7 @@ class PythonWorkerService {
             query: String(prompt || ""),
             user_id: options.userId ? String(options.userId) : "default_user",
             connection_id: options.connectionId ? String(options.connectionId) : null,
+            correlation_id: options.correlationId ? String(options.correlationId) : null,
             max_retries: options.maxRetries || 3,
             max_react_steps: options.maxReactSteps || 3,
             stream: Boolean(options.onProgress),
@@ -495,6 +503,51 @@ class PythonWorkerService {
         ),
       { correlationId: options.correlationId || null }
     );
+  }
+
+  /**
+   * Cancel an in-flight query across the Python agent, SQLAlchemy, and database.
+   *
+   * @param {string} correlationId - Request/correlation ID of the active query.
+   * @returns {Promise<Object>}
+   */
+  async cancelQuery(correlationId) {
+    if (!correlationId) return { cancelled: false };
+    const targetId = String(correlationId);
+
+    // Resolve any pending run_agent promise immediately as cancelled (without tripping circuit breaker)
+    for (const [id, req] of this.pendingRequests.entries()) {
+      if (req.correlationId === targetId && req.action === "run_agent") {
+        clearTimeout(req.timer);
+        this.pendingRequests.delete(id);
+        req.resolve({
+          success: false,
+          cancelled: true,
+          status: "cancelled",
+          answer: "Query cancelled by user.",
+          textResult: "Query cancelled by user.",
+          sql: null,
+          columns: [],
+          rows: [],
+          visualization: null,
+        });
+      }
+    }
+
+    if (!this.isAlive()) {
+      return { cancelled: false };
+    }
+
+    try {
+      return await this.sendRequest(
+        "cancel_query",
+        { correlation_id: targetId },
+        5000
+      );
+    } catch (err) {
+      console.warn(`[pythonWorker] Cancel query notice (${targetId}): ${err.message}`);
+      return { cancelled: false };
+    }
   }
 
   /**
