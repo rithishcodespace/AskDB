@@ -30,7 +30,9 @@ An agentic, self-healing AI platform that translates natural language into valid
 - **⚡ Real-Time SSE Agent Progress Streaming**: Streams live LangGraph execution stages (`Retrieving Schema` → `Generating SQL` → `Validating AST` → `Executing SQL` → `Building Chart`) over Server-Sent Events (`POST /api/chat/query`) with a collapsible thinking-trace UI.
 - **🎙️ Real-Time Voice Queries (Deepgram Nova-3)**: Speak natural-language database questions directly into the chat input via an authenticated WebSocket stream, with live interim/finalized transcription and full edit-before-send control.
 - **📊 Dynamic Data Visualizations (Apache ECharts)**: Automatically generates interactive Line, Bar, Pie, Scatter, and Area charts from SQL query results with instant chart-type switching and PNG export.
-- **🛡️ Production Resilience & Rate Limiting**: Independent `opossum` circuit breakers (with exponential backoff + jitter) protect LLM, Embedding, and Qdrant dependencies, paired with `express-rate-limit` on `/api/auth/*`, `/api/chat/query`, and `/api/voice/*`.
+- **🛡️ Production Resilience, Caching & Rate Limiting**: Optional `node-redis` NL-to-SQL result caching (`REDIS_URL`), independent `opossum` circuit breakers (with exponential backoff + jitter) for LLM, Embedding, and Qdrant dependencies, paired with `express-rate-limit` on `/api/auth/*`, `/api/chat/query`, and `/api/voice/*`.
+- **⏹️ End-to-End Query Cancellation**: Stop long-running queries at any time—cancellation propagates cleanly across **Frontend → Express (`POST /api/chat/cancel`) → Python LangGraph Agent → SQLAlchemy → Database** (native PostgreSQL `cancel()`/`pg_cancel_backend`, MySQL `KILL QUERY`, and SQLite `interrupt()`).
+- **⚖️ Query Resource Limits**: Protects connected databases with configurable maximum execution time (`15s` default), maximum returned rows (`100` default), maximum response payload size (`512 KB`), SQLGlot AST complexity checks (blocks `CROSS JOIN`, excessive `JOIN`s, deep subqueries, and oversized ASTs), and per-user concurrent query limits.
 - **🔄 In-Place Result & SQL View Swap**: See the data table immediately. Click `View SQL Query` to replace the table with the syntax-highlighted SQL statement, or swap back with a single click.
 - **📑 Automatic Table Pagination**: Query responses automatically paginate (default 8 rows per page), filling the vertical viewport cleanly without awkward scroll gaps.
 - **🔁 Autonomous Self-Healing Agent**: If a generated query fails schema validation or database execution, the LangGraph agent intercepts the error, diagnoses the problem, and automatically corrects and retries the query.
@@ -321,13 +323,14 @@ AskDB/
 │   ├── src/
 │   │   ├── assets/             # Brand logos (PostgreSQL, MySQL, SQLite)
 │   │   ├── components/
+│   │   │   ├── HeroPreview.jsx # Interactive landing hero demo (Schema Context, SQL, Area Chart)
 │   │   │   ├── chat/           # Adaptive response renderers (Text, Table, SQL, Chart)
 │   │   │   └── visualization/  # Apache ECharts renderer, toolbar, and option builders
-│   │   ├── hooks/              # Custom hooks (useVoiceQuery for Deepgram live STT)
+│   │   ├── hooks/              # Custom hooks (useVoiceQuery, useDocumentMeta)
 │   │   ├── store/              # Redux Toolkit + redux-persist slices (auth, connection, schema)
-│   │   ├── App.jsx             # Main router & state coordinator
+│   │   ├── utils/              # Shared utilities (schemaUtils.js)
+│   │   ├── App.jsx             # Landing page, navigation, routing & state coordinator
 │   │   ├── AuthPage.jsx        # Login & Signup authentication portal
-│   │   ├── LandingPage.jsx     # Marketing landing page with hero & visual demo
 │   │   ├── SchemaVisualizer.jsx# Interactive ER diagram & Grid schema explorer
 │   │   ├── WorkspacePage.jsx   # Core Workspace (Chat, Connections, Schema, History)
 │   │   ├── index.css           # Global typography & Tailwind utilities
@@ -368,7 +371,7 @@ cd AskDB
 
 ### 2. Configure Environment Variables
 
-Copy `server/.env.example` to `server/.env` and fill in your credentials (`DB_CONNECTION_STRING`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `JWT_SECRET`, `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, etc.), and configure `client/.env` (`VITE_API_URL=http://localhost:3000`).
+Copy `server/.env.example` to `server/.env` and fill in your credentials (`DB_CONNECTION_STRING`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `JWT_SECRET`, `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, and optional `REDIS_URL` / `QUERY_CACHE_TTL_SECONDS`), and configure `client/.env` (`VITE_API_URL=http://localhost:3000`).
 
 ### 3. Start the Backend (FastMCP + Express)
 
@@ -419,7 +422,8 @@ Open your browser and navigate to:
 - **AES-256-GCM Credential Encryption at Rest**: Database passwords are encrypted via `TOKEN_ENCRYPTION_KEY` before storage in PostgreSQL, decrypted exclusively on the backend after ownership verification, and never returned in API responses.
 - **Cross-Origin JWT & Session Persistence**: Uses `httpOnly` JWT cookies (`SameSite=None; Secure` in production, `Lax` locally) with `Authorization: Bearer` fallback and PostgreSQL `user_sessions` tracking.
 - **Strict Dialect Guardrails**: Input connection strings are validated against strict URI schemes. Unsupported engines are rejected with descriptive alerts before any network traffic is initiated.
-- **SQL Sanitization & Read-Only Protection**: SQLGlot AST validation and the MCP database client enforce read-only permissions and parameterize queries to prevent SQL injection.
+- **SQL Sanitization, Complexity & Resource Guardrails**: SQLGlot AST validation enforces read-only `SELECT` execution, blocks `CROSS JOIN` and overly complex queries (`MAX_SQL_JOINS`, `MAX_SQL_SUBQUERIES`, `MAX_SQL_AST_NODES`), and caps execution time, returned rows, response byte size, and per-user concurrent queries.
+- **SSRF & Loopback Host Protection**: Both the connection UI and backend controller reject loopback and cloud-metadata hosts (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `169.254.0.0/16`) to prevent unintended internal network access.
 - **API Rate Limiting & Circuit Breakers**: `express-rate-limit` protects auth, AI query, and voice endpoints (HTTP & WebSocket upgrades), while `opossum` circuit breakers isolate external provider outages and expose authenticated diagnostics at `GET /api/health/circuits`.
 - **Credential Masking**: Password fields and database secrets are automatically masked in the UI with one-click toggles and clipboard protection.
 
