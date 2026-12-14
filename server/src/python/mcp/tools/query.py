@@ -109,7 +109,7 @@ def execute_readonly_query(
     sql: str,
     max_rows: int = 100,
     timeout_seconds: float = 10.0,
-    cancel_event: Optional[threading.Event] = None,
+    cancel_event: Optional[Any] = None,
     correlation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Safely execute a verified SELECT query with timeouts and row limits.
