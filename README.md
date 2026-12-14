@@ -37,6 +37,7 @@ An agentic, self-healing AI platform that translates natural language into valid
 - **📑 Automatic Table Pagination**: Query responses automatically paginate (default 8 rows per page), filling the vertical viewport cleanly without awkward scroll gaps.
 - **🔁 Autonomous Self-Healing Agent**: If a generated query fails schema validation or database execution, the LangGraph agent intercepts the error, diagnoses the problem, and automatically corrects and retries the query.
 - **🧠 Schema-Aware RAG**: High-dimensional semantic retrieval over database schemas, metadata, constraints, and table documentation ensure accurate column mapping.
+- **📨 Event-Driven Async Schema Indexing (Apache Kafka)**: Optional Kafka pipeline (`schema.sync.requested` partitioned by `databaseId`, with retries and `schema.sync.dlq`) decouples heavy schema extraction, Cohere embedding generation, and Qdrant versioned swaps from Express HTTP requests—automatically falling back to in-process `pythonWorker` execution when `KAFKA_BROKERS` is unset.
 - **🔌 Model Context Protocol (MCP) Integration**: Communicates with database environments via standardized MCP database tools for schema inspection and secure query execution.
 - **💾 Comprehensive Database Vault**:
   - Detailed connection inspector (Compute status, Branch, Role, Connection pooling toggle, Masked URI strings, Password reveal).
@@ -300,6 +301,9 @@ flowchart TD
    - MCP Client connects to standard MCP database servers.
    - Secure execution of read-only queries against PostgreSQL, MySQL, or local SQLite instances.
 4. **Response Delivery**: The verified SQL, execution latency, formatted result rows, and column metadata return to the UI for immediate rendering.
+5. **Async Schema Indexing Pipeline (Kafka)**:
+   - On connection creation, manual re-index (`POST /api/connections/:id/reindex`), or the daily 12:00 cron (`schemaCron.service.js`), Express publishes a `schema.sync.requested` event partitioned by `databaseId` (never placing plaintext DB passwords in Kafka).
+   - A standalone Python consumer (`rag/kafka_consumer.py`) fetches and decrypts the connection from PostgreSQL, registers the SQLAlchemy engine, runs failure-safe versioned Qdrant re-indexing, updates `schema_version`, and commits offsets manually (routing repeated failures to `schema.sync.dlq`).
 
 ---
 
@@ -342,8 +346,8 @@ AskDB/
 │   │   ├── js/                 # Express.js API, WebSocket voice proxy, controllers & services
 │   │   ├── python/             # LangGraph agent, Hybrid RAG, Guardrails, SQLAlchemy & FastMCP server
 │   │   └── test/               # Backend integration & unit tests
-│   ├── Dockerfile              # Unified container running FastMCP + Express via start.sh
-│   ├── start.sh                # Backend process supervisor script
+│   ├── Dockerfile              # Unified container running FastMCP, Kafka consumer & Express via start.sh
+│   ├── start.sh                # Backend process supervisor script (FastMCP, optional Kafka consumer, Express)
 │   ├── requirements.txt        # Python dependencies
 │   ├── pyproject.toml          # Python project configuration
 │   └── package.json
@@ -371,7 +375,7 @@ cd AskDB
 
 ### 2. Configure Environment Variables
 
-Copy `server/.env.example` to `server/.env` and fill in your credentials (`DB_CONNECTION_STRING`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `JWT_SECRET`, `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, and optional `REDIS_URL` / `QUERY_CACHE_TTL_SECONDS`), and configure `client/.env` (`VITE_API_URL=http://localhost:3000`).
+Copy `server/.env.example` to `server/.env` and fill in your credentials (`DB_CONNECTION_STRING`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `JWT_SECRET`, `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, and optional `REDIS_URL` / `QUERY_CACHE_TTL_SECONDS` / `KAFKA_BROKERS` & `KAFKA_SASL_*`), and configure `client/.env` (`VITE_API_URL=http://localhost:3000`).
 
 ### 3. Start the Backend (FastMCP + Express)
 
@@ -388,7 +392,13 @@ npm install
 npm start
 ```
 
-*(Alternatively, run both backend services in Docker using `cd server && docker build -t askdb-server . && docker run --env-file .env -p 3000:3000 askdb-server`.)*
+**Terminal 3 (Optional, if `KAFKA_BROKERS` is set) — Python Kafka Schema Consumer:**
+```bash
+cd server
+PYTHONPATH=src/python .venv/bin/python -u src/python/rag/kafka_consumer.py
+```
+
+*(Alternatively, run all backend services in Docker using `cd server && docker build -t askdb-server . && docker run --env-file .env -p 3000:3000 askdb-server`.)*
 
 ### 4. Start the Frontend
 
