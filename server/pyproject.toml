@@ -20,6 +20,7 @@ dependencies = [
     "langgraph>=1.2.20",
     "groq>=0.37.1",
     "langchain-groq>=1.1.3",
+    "confluent-kafka",
 ]
 
 [tool.pyrefly]
