@@ -18,6 +18,7 @@ const { startSchemaCronWorker, stopSchemaCronWorker } = require("./services/sche
 const { requireAuth } = require("./middlewares/authMiddleware");
 const { getCircuitBreakerHealth } = require("./services/resilience/circuitBreaker.service");
 const { disconnectRedis } = require("./services/redisCache.service");
+const { connectKafkaProducer, disconnectKafkaProducer } = require("./services/kafkaProducer.service");
 const PORT = process.env.PORT || 3000;
 
 app.set("trust proxy", 1);
@@ -109,6 +110,9 @@ connectDb()
         // Start daily 12:00 schema extraction cron worker
         startSchemaCronWorker();
 
+        // Connect Kafka producer (if KAFKA_BROKERS is configured)
+        connectKafkaProducer();
+
         const server = app.listen(PORT, "0.0.0.0", () => {
             console.log(`server is running on http://${process.env.HOST}:${PORT}`);
         });
@@ -123,7 +127,7 @@ connectDb()
             voiceWss.clients.forEach((client) => client.terminate());
             voiceWss.close();
             server.close(() => {
-                Promise.allSettled([pool.end(), disconnectRedis()]).finally(() => process.exit(0));
+                Promise.allSettled([pool.end(), disconnectRedis(), disconnectKafkaProducer()]).finally(() => process.exit(0));
             });
         };
 
