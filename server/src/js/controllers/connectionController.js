@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const { pool } = require("../configs/database");
 const { pythonWorker } = require("../services/pythonWorker.service");
+const { isKafkaEnabled, publishSchemaSyncEvent} = require("../services/kafkaProducer.service");
 const createError = require("http-errors");
 const { encryptCredential, decryptCredential } = require("../utils/crypto");
 
@@ -424,22 +425,40 @@ const connectConnection = async (req, res, next) => {
       });
     }
 
-    // Trigger MCP-based schema extraction and RAG ingestion in the background
-    // so connecting a database does not block on optional Qdrant vector indexing.
-    pythonWorker
-      .ingestSchema(userId, dbId)
-      .then((ragResult) => {
-        const activeVer = ragResult?.active_version || ragResult?.data?.active_version;
-        if (activeVer) {
-          return pool.query(
-            "UPDATE public.database_connections SET schema_version = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
-            [activeVer, dbId, userId]
-          );
-        }
-      })
-      .catch((ragErr) => {
-        console.warn(`[connectionController] Schema RAG ingestion notice: ${ragErr.message}`);
+    // Trigger schema extraction and RAG ingestion in the background
+    // via Kafka when configured, falling back to pythonWorker otherwise.
+    const triggerInProcessIngest = () =>
+      pythonWorker
+        .ingestSchema(userId, dbId)
+        .then((ragResult) => {
+          const activeVer = ragResult?.active_version || ragResult?.data?.active_version;
+          if (activeVer) {
+            return pool.query(
+              "UPDATE public.database_connections SET schema_version = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
+              [activeVer, dbId, userId]
+            );  
+          }
+        })
+        .catch((ragErr) => {
+          console.warn(`[connectionController] Schema RAG ingestion notice: ${ragErr.message}`);
+        });
+
+    if (isKafkaEnabled()) {
+      publishSchemaSyncEvent({
+        userId,
+        databaseId: dbId,
+        enrich: false,
+        safeSwap: true,
+        source: "connect",
+      }).catch((kafkaErr) => {
+        console.warn(
+          `[connectionController] Kafka publish failed on connect, falling back to pythonWorker: ${kafkaErr.message}`
+        );
+        return triggerInProcessIngest();
       });
+    } else {
+      triggerInProcessIngest();
+    }
 
     return res.status(200).json({
       success: true,
@@ -516,7 +535,32 @@ const reindexConnection = async (req, res, next) => {
       await pythonWorker.createEngine(userId, dbId, config);
     }
 
-    // Run failure-safe versioned re-indexing
+    // Queue via Kafka when configured; otherwise run failure-safe versioned re-indexing via pythonWorker
+    if (isKafkaEnabled()) {
+      try {
+        const queueResult = await publishSchemaSyncEvent({
+          userId,
+          databaseId: dbId,
+          enrich: Boolean(req.body?.enrich),
+          safeSwap: req.body?.safeSwap !== false,
+          source: "reindex_api",
+        });
+
+        return res.status(202).json({
+          success: true,
+          status: "queued",
+          message: "Database schema re-indexing queued",
+          connection: formatConnectionResponse(row),
+          reindex: queueResult,
+        });
+      } catch (kafkaErr) {
+        console.warn(
+          `[connectionController] Kafka publish failed on reindex, falling back to pythonWorker: ${kafkaErr.message}`
+        );
+      }
+    }
+
+    // Fallback: Run failure-safe versioned re-indexing directly in pythonWorker
     const reindexResult = await pythonWorker.reindexSchema(userId, dbId, {
       enrich: req.body?.enrich,
       safeSwap: req.body?.safeSwap !== false,

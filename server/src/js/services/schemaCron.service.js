@@ -1,5 +1,6 @@
 const { pool } = require("../configs/database");
 const { pythonWorker } = require("./pythonWorker.service");
+const { isKafkaEnabled, publishSchemaSyncEvent } = require("./kafkaProducer.service");
 const { decryptCredential } = require("../utils/crypto");
 
 let cronTimer = null;
@@ -121,14 +122,31 @@ async function runDailySchemaExtraction() {
           continue;
         }
 
-        // Run live schema extraction via FastMCP tools only when engine is active
-        const schemaRes = await pythonWorker.extractSchema(conn.user_id, conn.id, { enrich: false });
-        results.push({
-          connectionId: conn.id,
-          database: conn.database_name,
-          tablesCount: schemaRes?.tables_count ?? (schemaRes?.tables_data || []).length,
-          success: Boolean(schemaRes && schemaRes.success !== false),
-        });
+        if (isKafkaEnabled()) {
+          const queueRes = await publishSchemaSyncEvent({
+            userId: conn.user_id,
+            databaseId: conn.id,
+            enrich: false,
+            safeSwap: true,
+            source: "cron",
+          });
+          results.push({
+            connectionId: conn.id,
+            database: conn.database_name,
+            queued: true,
+            eventId: queueRes.eventId,
+            success: true,
+          });
+        } else {
+          // Run live schema extraction via FastMCP tools only when engine is active
+          const schemaRes = await pythonWorker.extractSchema(conn.user_id, conn.id, { enrich: false });
+          results.push({
+            connectionId: conn.id,
+            database: conn.database_name,
+            tablesCount: schemaRes?.tables_count ?? (schemaRes?.tables_data || []).length,
+            success: Boolean(schemaRes && schemaRes.success !== false),
+          });
+        }
       } catch (connErr) {
         console.warn(`[schemaCron] Failed schema update for connection ${conn.id}:`, connErr.message);
         results.push({
