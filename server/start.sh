@@ -17,6 +17,7 @@ export MCP_SERVER_URL="${MCP_SERVER_URL:-http://127.0.0.1:${MCP_PORT}/mcp}"
 
 MCP_PID=""
 NODE_PID=""
+KAFKA_CONSUMER_PID=""
 SHUTTING_DOWN=0
 
 # ============================================================
@@ -48,7 +49,7 @@ cleanup() {
     log "Initiating graceful shutdown..."
 
     # Send termination signals to child processes.
-    for PID in "$NODE_PID" "$MCP_PID"; do
+    for PID in "$NODE_PID" "$KAFKA_CONSUMER_PID" "$MCP_PID"; do
         if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
             log "Stopping process ${PID}..."
             kill -TERM "$PID" 2>/dev/null || true
@@ -56,7 +57,7 @@ cleanup() {
     done
 
     # Reap child processes.
-    for PID in "$NODE_PID" "$MCP_PID"; do
+    for PID in "$NODE_PID" "$KAFKA_CONSUMER_PID" "$MCP_PID"; do
         if [ -n "$PID" ]; then
             wait "$PID" 2>/dev/null || true
         fi
@@ -129,7 +130,20 @@ fi
 log "FastMCP is accepting TCP connections."
 
 # ============================================================
-# 3. Start Express API Server
+# 3. Start Kafka Schema Consumer (Optional)
+# ============================================================
+
+if [ -n "${KAFKA_BROKERS:-}" ]; then
+    log "Starting Kafka schema consumer..."
+    python3 -u src/python/rag/kafka_consumer.py &
+    KAFKA_CONSUMER_PID=$!
+    log "Kafka consumer PID: ${KAFKA_CONSUMER_PID}"
+else
+    log "KAFKA_BROKERS not set; skipping Kafka schema consumer."
+fi
+
+# ============================================================
+# 4. Start Express API Server
 # ============================================================
 
 log "Starting Express API server..."
@@ -153,13 +167,14 @@ if ! kill -0 "$NODE_PID" 2>/dev/null; then
 fi
 
 # ============================================================
-# 4. Monitor Both Processes
+# 5. Monitor Core Processes
 # ============================================================
 
 log "=================================================="
 log "AskDB backend started successfully."
-log "Express API : ${PORT}"
-log "FastMCP     : ${MCP_PORT}"
+log "Express API    : ${PORT}"
+log "FastMCP        : ${MCP_PORT}"
+log "Kafka Consumer : ${KAFKA_CONSUMER_PID:-disabled}"
 log "=================================================="
 
 # Wait until either backend process exits.
