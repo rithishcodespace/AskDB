@@ -38,6 +38,7 @@ An agentic, self-healing AI platform that translates natural language into valid
 - **🔁 Autonomous Self-Healing Agent**: If a generated query fails schema validation or database execution, the LangGraph agent intercepts the error, diagnoses the problem, and automatically corrects and retries the query.
 - **🧠 Schema-Aware RAG**: High-dimensional semantic retrieval over database schemas, metadata, constraints, and table documentation ensure accurate column mapping.
 - **📨 Event-Driven Async Schema Indexing (Apache Kafka)**: Optional Kafka pipeline (`schema.sync.requested` partitioned by `databaseId`, with retries and `schema.sync.dlq`) decouples heavy schema extraction, Cohere embedding generation, and Qdrant versioned swaps from Express HTTP requests—automatically falling back to in-process `pythonWorker` execution when `KAFKA_BROKERS` is unset.
+- **📈 Prometheus & Grafana Cloud Observability**: Exposes a Bearer-token protected `GET /metrics` endpoint (`prom-client`) tracking Node.js runtime health, HTTP request latency/counts, NL-to-SQL outcomes, Redis cache hit/miss ratios, Kafka publish/fallback/failure rates, and `opossum` circuit breaker states—scraped directly by Grafana Cloud's Metrics Endpoint integration.
 - **🔌 Model Context Protocol (MCP) Integration**: Communicates with database environments via standardized MCP database tools for schema inspection and secure query execution.
 - **💾 Comprehensive Database Vault**:
   - Detailed connection inspector (Compute status, Branch, Role, Connection pooling toggle, Masked URI strings, Password reveal).
@@ -375,7 +376,7 @@ cd AskDB
 
 ### 2. Configure Environment Variables
 
-Copy `server/.env.example` to `server/.env` and fill in your credentials (`DB_CONNECTION_STRING`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `JWT_SECRET`, `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, and optional `REDIS_URL` / `QUERY_CACHE_TTL_SECONDS` / `KAFKA_BROKERS` & `KAFKA_SASL_*`), and configure `client/.env` (`VITE_API_URL=http://localhost:3000`).
+Copy `server/.env.example` to `server/.env` and fill in your credentials (`DB_CONNECTION_STRING`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `JWT_SECRET`, `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, and optional `REDIS_URL` / `QUERY_CACHE_TTL_SECONDS` / `KAFKA_BROKERS` & `KAFKA_SASL_*` / `METRICS_BEARER_TOKEN`), and configure `client/.env` (`VITE_API_URL=http://localhost:3000`).
 
 ### 3. Start the Backend (FastMCP + Express)
 
