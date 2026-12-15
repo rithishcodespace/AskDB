@@ -29,7 +29,7 @@ app.use(cors({
     origin: true,
     credentials:true,
     methods:["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-    allowedHeaders: ["Content-Type", "Authorization", "x-user-id"]
+    allowedHeaders: ["Content-Type", "Authorization", "x-user-id", "x-request-id", "x-correlation-id"]
 }));
 
 app.use(express.json());
