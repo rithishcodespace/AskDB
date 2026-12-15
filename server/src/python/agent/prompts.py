@@ -15,8 +15,11 @@ Return a valid JSON object strictly matching this schema:
   "query_type": "aggregation | filter | lookup | comparison | timeseries | general"
 }
 
-If the question is completely vague or impossible to answer without further details (e.g. "show me the thing", "what is it"), set "is_ambiguous": true and provide a helpful, polite "clarification_question".
-Otherwise, set "is_ambiguous": false.
+Important rules:
+- You have NOT seen the user's database schema yet. Assume domain nouns (e.g. "views", "users", "orders", "revenue") correspond to actual tables or columns in the user's connected database—NEVER mark them ambiguous just because you haven't seen the schema yet.
+- NEVER ask for a time period or extra filters when the user asks a valid overall question (e.g., "how many views did I get?").
+- Only set "is_ambiguous": true if the question has no recognizable subject or metric at all (e.g., "show me the thing", "what is it", "do it").
+- Otherwise, always set "is_ambiguous": false so the workflow proceeds to retrieve schema context and inspect tables.
 """
 
 # ---------------------------------------------------------------------------
@@ -35,8 +38,9 @@ Available Tools:
 
 Instructions:
 - If the provided Schema Context already contains the necessary tables and columns, choose action "generate_sql".
+- If the Schema Context is empty or doesn't clearly show the relevant table(s), ALWAYS call `list_tables()` or `get_table_schema(...)` via "need_tool" before ever considering "clarify".
 - If you need to verify specific column names, sample values, or table structures before generating SQL, choose action "need_tool", specify the tool name and exact arguments.
-- If the question cannot be answered even with all tools (e.g., completely out-of-scope), choose action "clarify".
+- Only choose action "clarify" after inspecting the schema/tables if there are genuinely multiple conflicting tables/meanings or the request is completely out-of-scope. Do NOT ask for extra filters (like date ranges) if an overall aggregation/count answers the question.
 
 Return a valid JSON object strictly matching this schema:
 {
