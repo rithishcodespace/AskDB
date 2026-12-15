@@ -1,7 +1,8 @@
 const crypto = require("crypto");
 const { pool } = require("../configs/database");
 const { pythonWorker } = require("../services/pythonWorker.service");
-const { isKafkaEnabled, publishSchemaSyncEvent} = require("../services/kafkaProducer.service");
+const { isKafkaEnabled, publishSchemaSyncEvent } = require("../services/kafkaProducer.service");
+const { recordKafkaEvent } = require("../services/metrics.service");
 const createError = require("http-errors");
 const { encryptCredential, decryptCredential } = require("../utils/crypto");
 
@@ -451,6 +452,10 @@ const connectConnection = async (req, res, next) => {
         safeSwap: true,
         source: "connect",
       }).catch((kafkaErr) => {
+        recordKafkaEvent(
+          process.env.KAFKA_TOPIC_SCHEMA_SYNC || "schema.sync.requested",
+          "fallback"
+        );
         console.warn(
           `[connectionController] Kafka publish failed on connect, falling back to pythonWorker: ${kafkaErr.message}`
         );
@@ -554,6 +559,10 @@ const reindexConnection = async (req, res, next) => {
           reindex: queueResult,
         });
       } catch (kafkaErr) {
+        recordKafkaEvent(
+          process.env.KAFKA_TOPIC_SCHEMA_SYNC || "schema.sync.requested",
+          "fallback"
+        );
         console.warn(
           `[connectionController] Kafka publish failed on reindex, falling back to pythonWorker: ${kafkaErr.message}`
         );

@@ -6,6 +6,10 @@ const {
   getCachedQueryResult,
   setCachedQueryResult,
 } = require("../services/redisCache.service");
+const {
+  recordNl2SqlQuery,
+  recordRedisCacheEvent,
+} = require("../services/metrics.service");
 
 const JWT_SECRET =
   process.env.JWT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
@@ -250,6 +254,7 @@ const queryChat = async (req, res, next) => {
 
     // Decision: If input is blocked, DO NOT proceed with RAG or MCP. Return feedback to user immediately.
     if (guardResult && guardResult.allowed === false) {
+      recordNl2SqlQuery("blocked");
       const executionTimeMs = Date.now() - startTime;
       const blockedPayload = {
         success: false,
@@ -306,6 +311,8 @@ const queryChat = async (req, res, next) => {
         });
 
         if (cachedPayload) {
+          recordRedisCacheEvent("hit");
+          recordNl2SqlQuery("success");
           const cacheHitMs = Date.now() - startTime;
           const hitResponse = {
             ...cachedPayload,
@@ -330,6 +337,7 @@ const queryChat = async (req, res, next) => {
 
           return res.status(200).json(hitResponse);
         }
+        recordRedisCacheEvent("miss");
       }
     }
 
@@ -370,6 +378,7 @@ const queryChat = async (req, res, next) => {
 
     // If query was cancelled by the user or client disconnected, return clean cancelled response
     if (queryState.cancelled || agentResult?.cancelled) {
+      recordNl2SqlQuery("cancelled");
       const executionTimeMs = Date.now() - startTime;
       const cancelledPayload = {
         success: false,
@@ -558,6 +567,8 @@ const queryChat = async (req, res, next) => {
       executionTimeMs,
     };
 
+    recordNl2SqlQuery(agentResult?.status === "error" ? "error" : "success");
+
     // Cache successful NL-to-SQL + result payloads in Redis (short TTL)
     if (
       connectionId &&
@@ -580,6 +591,7 @@ const queryChat = async (req, res, next) => {
 
     return res.status(200).json(finalPayload);
   } catch (error) {
+    recordNl2SqlQuery("error");
     if (wantsSse) {
       sendSseEvent("error", {
         success: false,

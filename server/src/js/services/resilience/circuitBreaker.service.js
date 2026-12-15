@@ -1,6 +1,7 @@
 const { AsyncLocalStorage } = require("node:async_hooks");
 const CircuitBreaker = require("opossum");
 const { isTransientError, retryWithBackoff } = require("./retry");
+const { setCircuitBreakerState } = require("../metrics.service");
 
 const correlationStorage = new AsyncLocalStorage();
 
@@ -118,9 +119,18 @@ function createDependencyBreaker(dependency, overrides = {}) {
     }
   );
 
-  breaker.on("open", () => emitStructuredLog(dependency, "open", breaker));
-  breaker.on("close", () => emitStructuredLog(dependency, "close", breaker));
-  breaker.on("halfOpen", () => emitStructuredLog(dependency, "halfOpen", breaker));
+  breaker.on("open", () => {
+    setCircuitBreakerState(dependency, "open");
+    emitStructuredLog(dependency, "open", breaker);
+  });
+  breaker.on("close", () => {
+    setCircuitBreakerState(dependency, "closed");
+    emitStructuredLog(dependency, "close", breaker);
+  });
+  breaker.on("halfOpen", () => {
+    setCircuitBreakerState(dependency, "half_open");
+    emitStructuredLog(dependency, "halfOpen", breaker);
+  });
   breaker.on("success", () => emitStructuredLog(dependency, "success", breaker));
   breaker.on("failure", (err) =>
     emitStructuredLog(dependency, "failure", breaker, { reason: err?.message || "Failure" })

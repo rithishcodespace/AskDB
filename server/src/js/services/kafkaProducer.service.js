@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const { Kafka, logLevel } = require("kafkajs");
+const { recordKafkaEvent } = require("./metrics.service");
 
 const DEFAULT_SCHEMA_SYNC_TOPIC = "schema.sync.requested";
 
@@ -128,12 +129,13 @@ async function publishSchemaSyncEvent({
     throw new Error("Kafka is not configured (KAFKA_BROKERS is empty)");
   }
 
+  const topic = process.env.KAFKA_TOPIC_SCHEMA_SYNC || DEFAULT_SCHEMA_SYNC_TOPIC;
   const connected = await connectKafkaProducer();
   if (!connected || !producer) {
+    recordKafkaEvent(topic, "failed");
     throw new Error("Kafka producer is not connected");
   }
 
-  const topic = process.env.KAFKA_TOPIC_SCHEMA_SYNC || DEFAULT_SCHEMA_SYNC_TOPIC;
   const eventId = crypto.randomUUID();
   const payload = {
     eventId,
@@ -145,15 +147,21 @@ async function publishSchemaSyncEvent({
     requestedAt: new Date().toISOString(),
   };
 
-  await producer.send({
-    topic,
-    messages: [
-      {
-        key: String(databaseId),
-        value: JSON.stringify(payload),
-      },
-    ],
-  });
+  try {
+    await producer.send({
+      topic,
+      messages: [
+        {
+          key: String(databaseId),
+          value: JSON.stringify(payload),
+        },
+      ],
+    });
+    recordKafkaEvent(topic, "published");
+  } catch (err) {
+    recordKafkaEvent(topic, "failed");
+    throw err;
+  }
 
   return {
     queued: true,
