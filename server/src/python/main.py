@@ -439,10 +439,13 @@ def handle_request(raw_line: str) -> None:
                 on_progress=_progress_callback if stream_progress else None,
                 correlation_id=str(correlation_id) if correlation_id else None,
             )
+            is_ok = bool(result.get("success", True))
+            err_msg = None if is_ok else (result.get("error") or result.get("answer") or "Agent execution failed")
             send_response({
                 "id": req_id,
-                "success": result.get("success", True),
+                "success": is_ok,
                 "data": result,
+                **({"error": err_msg} if err_msg else {}),
             })
             return
 

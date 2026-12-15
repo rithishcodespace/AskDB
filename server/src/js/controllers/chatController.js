@@ -365,13 +365,24 @@ const queryChat = async (req, res, next) => {
         console.warn(`[chatController] LangGraph ReAct agent execution notice (${correlationId}): ${agentErr.message}`);
         if (agentErr?.isCircuitOpen || agentErr?.dependency === "llm") {
           llmUnavailableError = agentErr;
-        } else if (wantsSse) {
-          sendSseEvent("progress", {
-            node: "Generating SQL",
-            status: "failed",
-            message: "Unable to complete agent execution.",
-            timestamp: new Date().toISOString(),
-          });
+        } else {
+          const errMessage = agentErr?.message || "Unable to complete agent execution.";
+          agentResult = {
+            success: false,
+            status: "error",
+            answer: errMessage,
+            textResult: errMessage,
+            sql: null,
+            retrieved_documents: [],
+          };
+          if (wantsSse) {
+            sendSseEvent("progress", {
+              node: "Generating SQL",
+              status: "failed",
+              message: errMessage,
+              timestamp: new Date().toISOString(),
+            });
+          }
         }
       }
     }
