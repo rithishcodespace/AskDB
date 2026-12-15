@@ -293,9 +293,19 @@ def run_agent(
             "error": "Query cancelled by user.",
         }
 
+    run_config: Dict[str, Any] = {
+        "run_name": "askdb_nl2sql",
+        "tags": ["askdb", "nl2sql"],
+        "metadata": {
+            "correlation_id": str(correlation_id) if correlation_id is not None else None,
+            "connection_id": str(connection_id) if connection_id is not None else None,
+            "user_id": str(user_id),
+        },
+    }
+
     try:
         if on_progress is None:
-            final_state = askdb_graph_app.invoke(initial_state)
+            final_state = askdb_graph_app.invoke(initial_state, config=run_config)
             if cancel_event.is_set():
                 return _cancelled_response()
             return final_state.get("final_response") or {}
@@ -315,7 +325,7 @@ def run_agent(
 
         _emit("Retrieving Schema", "started")
 
-        for update in askdb_graph_app.stream(initial_state, stream_mode="updates"):
+        for update in askdb_graph_app.stream(initial_state, config=run_config, stream_mode="updates"):
             if cancel_event.is_set():
                 _emit(active_stage or "Executing SQL", "failed", "Query cancelled by user.")
                 return _cancelled_response()
