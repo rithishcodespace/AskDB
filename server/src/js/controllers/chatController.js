@@ -10,6 +10,8 @@ const {
   recordNl2SqlQuery,
   recordRedisCacheEvent,
 } = require("../services/metrics.service");
+const { decryptCredential } = require("../utils/crypto");
+const { isRestrictedLoopbackHost } = require("./connectionController");
 
 const JWT_SECRET =
   process.env.JWT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
@@ -78,6 +80,56 @@ const resolveUserId = async (req) => {
  * 3. Retrieves relevant database schema documents from Qdrant via hybrid search (dense + BM25) and Cohere reranker.
  * 4. Returns real retrieved schema documents and markdown schema context without any mock data.
  */
+/**
+ * Lazily re-registers a user's SQLAlchemy engine in the Python worker if it was
+ * cleared by a server restart or worker respawn, enforcing ownership and SSRF checks.
+ */
+async function ensureConnectionEngineActive(userId, connectionId) {
+  const numericUserId = parseInt(userId, 10);
+  const dbId = parseInt(String(connectionId || "").replace(/^conn-/, ""), 10);
+  if (!Number.isFinite(numericUserId) || !Number.isFinite(dbId)) {
+    return;
+  }
+
+  try {
+    const statusRes = await pythonWorker
+      .getConnectionStatus(numericUserId, dbId)
+      .catch(() => null);
+    if (statusRes?.active) {
+      return;
+    }
+
+    const connRes = await pool.query(
+      "SELECT id, user_id, type, host, port, database_name, username, password, ssl, pooling FROM public.database_connections WHERE id = $1 AND user_id = $2",
+      [dbId, numericUserId]
+    );
+    if (!connRes.rows || connRes.rows.length === 0) {
+      return;
+    }
+
+    const row = connRes.rows[0];
+    if (row.type !== "SQLite" && isRestrictedLoopbackHost(row.host)) {
+      return;
+    }
+
+    const config = {
+      type: row.type,
+      host: row.host,
+      port: row.port,
+      database_name: row.database_name,
+      username: row.username,
+      password: decryptCredential(row.password),
+      ssl: row.ssl,
+      pooling: row.pooling,
+      filePath: row.host,
+    };
+
+    await pythonWorker.createEngine(numericUserId, dbId, config);
+  } catch (err) {
+    console.warn(`[chatController] Auto-reconnect notice for connection ${dbId}: ${err.message}`);
+  }
+}
+
 const queryChat = async (req, res, next) => {
   const wantsSse = Boolean(
     req.headers.accept?.includes("text/event-stream") ||
@@ -347,6 +399,9 @@ const queryChat = async (req, res, next) => {
     let llmUnavailableError = null;
 
     if (connectionId) {
+      // Ensure SQLAlchemy engine is active in Python worker (handles Render restarts/redeploys)
+      await ensureConnectionEngineActive(userId, connectionId);
+
       // Full LangGraph ReAct Agent Workflow (Analysis -> RAG -> ReAct -> SQL -> AST Guard -> Execution -> Answer -> Viz -> Output Guard)
       try {
         agentResult = await pythonWorker.runAgent(prompt, {

@@ -676,4 +676,5 @@ module.exports = {
   reindexConnection,
   deleteConnection,
   parseConnectionString,
+  isRestrictedLoopbackHost,
 };
