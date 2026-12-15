@@ -1,4 +1,5 @@
 require("dotenv").config();
+const crypto = require("crypto");
 const express = require("express");
 const app = express();
 const createError = require("http-errors");
@@ -19,6 +20,7 @@ const { requireAuth } = require("./middlewares/authMiddleware");
 const { getCircuitBreakerHealth } = require("./services/resilience/circuitBreaker.service");
 const { disconnectRedis } = require("./services/redisCache.service");
 const { connectKafkaProducer, disconnectKafkaProducer } = require("./services/kafkaProducer.service");
+const { register, getBoundedRouteLabel, recordHttpRequest } = require("./services/metrics.service");
 const PORT = process.env.PORT || 3000;
 
 app.set("trust proxy", 1);
@@ -34,6 +36,24 @@ app.use(express.json());
 app.use(morgan("dev"));
 app.use(cookieParser());
 
+// Lightweight HTTP request-timing middleware for Prometheus metrics
+app.use((req, res, next) => {
+    if (req.path === "/metrics" || req.path === "/health") {
+        return next();
+    }
+    const startNs = process.hrtime.bigint();
+    res.on("finish", () => {
+        const durationSeconds = Number(process.hrtime.bigint() - startNs) / 1e9;
+        recordHttpRequest({
+            method: req.method,
+            route: getBoundedRouteLabel(req),
+            statusCode: res.statusCode,
+            durationSeconds,
+        });
+    });
+    next();
+});
+
 app.get("/health", (req,res, next) => {
     try{
         res.status(200).json({
@@ -43,6 +63,43 @@ app.get("/health", (req,res, next) => {
         })
     }
     catch(error){
+        next(error);
+    }
+});
+
+// Prometheus Metrics Endpoint (Bearer-token protected for Grafana Cloud scraping)
+app.get("/metrics", async (req, res, next) => {
+    try {
+        const expectedToken = (process.env.METRICS_BEARER_TOKEN || "").trim();
+        if (!expectedToken) {
+            return res.status(503).json({
+                success: false,
+                message: "Metrics endpoint is not configured.",
+            });
+        }
+
+        const authHeader = String(req.headers.authorization || "");
+        const providedToken = authHeader.startsWith("Bearer ")
+            ? authHeader.slice(7).trim()
+            : "";
+
+        const expectedBuf = Buffer.from(expectedToken, "utf8");
+        const providedBuf = Buffer.from(providedToken, "utf8");
+
+        if (
+            !providedToken ||
+            expectedBuf.length !== providedBuf.length ||
+            !crypto.timingSafeEqual(providedBuf, expectedBuf)
+        ) {
+            return res.status(401).json({
+                success: false,
+                message: "Unauthorized",
+            });
+        }
+
+        res.set("Content-Type", register.contentType);
+        res.status(200).send(await register.metrics());
+    } catch (error) {
         next(error);
     }
 });
